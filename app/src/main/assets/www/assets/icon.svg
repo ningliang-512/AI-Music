@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Sonic">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7c5cff"/>
+      <stop offset="1" stop-color="#22d3ee"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="#0a0a0f"/>
+  <circle cx="256" cy="256" r="156" fill="url(#g)" opacity="0.14"/>
+  <g stroke="url(#g)" stroke-width="26" stroke-linecap="round">
+    <path d="M168 304v-60"/>
+    <path d="M218 344V208"/>
+    <path d="M268 324V188"/>
+    <path d="M318 352V220"/>
+    <path d="M368 296v-44"/>
+  </g>
+</svg>

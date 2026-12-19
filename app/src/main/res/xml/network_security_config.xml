@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  0.13 cleartext 收紧：全局禁止明文流量，仅酷我系域名例外。
+  例外理由（逐项核对过）：
+  - KuwoSource 搜索/取流接口 search.kuwo.cn、antiserver.kuwo.cn 现走 http；
+  - 波点（酷我系）返回的音频流地址可能为 http://*.kuwo.cn。
+  其余音源（QQ/网易云/波点接口/bilibili/猫耳FM/Audiomack/Audius/Archive/
+  iTunes/Jamendo）均为 https，不需要明文例外。
+  自定义 JSON 音源与插件若指向 http 地址将被系统拦截，请改用 https。
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="true">kuwo.cn</domain>
+    </domain-config>
+</network-security-config>

@@ -1,0 +1,22 @@
+{
+  "id": "netease_local",
+  "name": "网易云（本地 API）",
+  "baseUrl": "http://localhost:3000",
+  "search": {
+    "path": "/search",
+    "queryParam": "keywords",
+    "limitParam": "limit",
+    "list": "result.songs",
+    "id": "id",
+    "title": "name",
+    "artist": "artists.0.name",
+    "album": "album.name",
+    "duration": "duration",
+    "durationUnit": "ms"
+  },
+  "stream": {
+    "path": "/song/url",
+    "idParam": "id",
+    "url": "data.0.url"
+  }
+}

@@ -1,0 +1,33 @@
+# Gradle / Android 构建产物
+.gradle/
+.kotlin/
+build/
+app/build/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# 本地配置与签名（绝不入库）
+local.properties
+*.keystore
+*.jks
+keystore.properties
+
+# 构建日志与临时文件
+build.log
+build.exit
+*.apk
+*.aab
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# 系统文件
+.DS_Store
+Thumbs.db
+
+# 个人工作记录与本地文件（不入库）
+docs/
+*.log

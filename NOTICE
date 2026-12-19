@@ -1,0 +1,14 @@
+Third-party components
+======================
+
+1. Preset plugins in app/src/main/assets/plugins/
+   (bilibili.js, maoerfm.js, audiomack.js, geciqianxun.js)
+   Source: maotoumao/MusicFreePlugins
+   https://github.com/maotoumao/MusicFreePlugins
+   Fixed commit: 3fa57cf37c100f32ca96e9199c6b008e79db28c1
+   License: GNU General Public License v3.0 (GPL-3.0)
+   These files are distributed under GPL-3.0, not under this project's MIT license.
+   Hashes are pinned in preset-manifest.json in the same directory.
+
+2. AndroidX / Media3 and other Gradle dependencies are fetched at build time
+   and remain under their respective licenses (Apache-2.0 etc.).

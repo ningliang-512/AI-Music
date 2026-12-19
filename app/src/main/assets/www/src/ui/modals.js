@@ -1,0 +1,203 @@
+import { state } from '../core/state.js';
+import { createPlaylist, addTrackToPlaylist } from '../core/library.js';
+import { escapeHtml } from '../core/utils.js';
+
+/* -------------------------------- Toast -------------------------------- */
+
+export function toast(message, type = 'info', opts = {}) {
+  const root = document.getElementById('toasts');
+  if (!root) return;
+  const el = document.createElement('div');
+  el.className = `toast toast-${type}`;
+  const text = document.createElement('span');
+  text.textContent = message;
+  el.appendChild(text);
+  // 0.23 可选动作按钮（如历史删除撤销），点击后立即消失
+  if (opts.actionLabel && typeof opts.onAction === 'function') {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'toast-action';
+    btn.textContent = opts.actionLabel;
+    btn.addEventListener('click', () => {
+      el.remove();
+      opts.onAction();
+    });
+    el.appendChild(btn);
+  }
+  root.appendChild(el);
+  requestAnimationFrame(() => el.classList.add('show'));
+  setTimeout(() => {
+    el.classList.remove('show');
+    setTimeout(() => el.remove(), 240);
+  }, opts.duration ?? 2800);
+}
+
+/* -------------------------------- Modal -------------------------------- */
+
+const root = () => document.getElementById('modalRoot');
+const scrim = () => document.getElementById('scrim');
+
+let closeCurrent = null;
+let modalSeq = 0;
+
+export function closeModal() {
+  closeCurrent?.();
+}
+
+export function isModalOpen() {
+  return closeCurrent !== null;
+}
+
+export function openModal(innerHtml, { onMount } = {}) {
+  closeModal();
+  const seq = ++modalSeq;
+  const host = root();
+  const mask = scrim();
+  host.innerHTML = `<div class="modal" role="dialog" aria-modal="true">${innerHtml}</div>`;
+  host.hidden = false;
+  mask.hidden = false;
+  requestAnimationFrame(() => host.classList.add('show'));
+
+  const cleanup = () => {
+    host.classList.remove('show');
+    mask.hidden = true;
+    setTimeout(() => {
+      // 若期间已打开新弹窗，不能再清空 DOM，否则会把新内容抹掉
+      if (seq !== modalSeq) return;
+      host.hidden = true;
+      host.innerHTML = '';
+    }, 180);
+    document.removeEventListener('keydown', onKey);
+    mask.onclick = null;
+    if (closeCurrent === cleanup) closeCurrent = null;
+  };
+  const onKey = (e) => {
+    if (e.key === 'Escape') cleanup();
+  };
+  document.addEventListener('keydown', onKey);
+  mask.onclick = cleanup;
+  closeCurrent = cleanup;
+
+  host.querySelector('[data-act="modal-close"]')?.addEventListener('click', cleanup);
+  onMount?.(host.querySelector('.modal'), cleanup);
+  return cleanup;
+}
+
+/* ------------------------------- 输入弹窗 ------------------------------- */
+
+/**
+ * @param {{ title: string, label?: string, value?: string, confirmText?: string, maxLength?: number }} opts
+ * @returns {Promise<string|null>}
+ */
+export function promptDialog({ title, label = '', value = '', confirmText = '确定', maxLength = 40 }) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (v) => {
+      if (settled) return;
+      settled = true;
+      resolve(v);
+    };
+
+    openModal(`
+      <form class="modal-body">
+        <h2 class="modal-title">${escapeHtml(title)}</h2>
+        ${label ? `<label class="modal-label">${escapeHtml(label)}</label>` : ''}
+        <input class="modal-input" name="value" type="text" maxlength="${maxLength}" value="${escapeHtml(value)}" autocomplete="off">
+        <p class="modal-error" hidden></p>
+        <div class="modal-actions">
+          <button type="button" class="btn ghost" data-act="modal-close">取消</button>
+          <button type="submit" class="btn">${escapeHtml(confirmText)}</button>
+        </div>
+      </form>`, {
+      onMount: (modal, close) => {
+        const form = modal.querySelector('form');
+        const input = modal.querySelector('input');
+        const error = modal.querySelector('.modal-error');
+        input.focus();
+        input.select();
+        form.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const v = input.value.trim();
+          if (!v) {
+            error.textContent = '名称不能为空';
+            error.hidden = false;
+            return;
+          }
+          finish(v);
+          close();
+        });
+        modal.querySelector('[data-act="modal-close"]').addEventListener('click', () => finish(null));
+      },
+    });
+  });
+}
+
+/** @returns {Promise<boolean>} */
+export function confirmDialog({ title, message, confirmText = '确定', danger = false }) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (v) => { if (!settled) { settled = true; resolve(v); } };
+    openModal(`
+      <div class="modal-body">
+        <h2 class="modal-title">${escapeHtml(title)}</h2>
+        <p class="modal-text">${escapeHtml(message)}</p>
+        <div class="modal-actions">
+          <button type="button" class="btn ghost" data-act="modal-close">取消</button>
+          <button type="button" class="btn ${danger ? 'danger' : ''}" data-act="confirm">${escapeHtml(confirmText)}</button>
+        </div>
+      </div>`, {
+      onMount: (modal, close) => {
+        modal.querySelector('[data-act="confirm"]').addEventListener('click', () => { finish(true); close(); });
+        modal.querySelector('[data-act="modal-close"]').addEventListener('click', () => finish(false));
+      },
+    });
+  });
+}
+
+/* ------------------------------ 加入歌单弹窗 ------------------------------ */
+
+export function openAddToPlaylist(track) {
+  const options = state.playlists.map((p) => `
+    <button class="pick-item" data-pl="${escapeHtml(p.id)}">
+      <span class="pick-name">${escapeHtml(p.name)}</span>
+      <span class="pick-count">${p.tracks.length} 首</span>
+    </button>`).join('');
+
+  openModal(`
+    <div class="modal-body">
+      <h2 class="modal-title">添加到歌单</h2>
+      <p class="modal-text">${escapeHtml(track.title)} · ${escapeHtml(track.artist)}</p>
+      <div class="pick-list">${options || '<div class="pick-empty">还没有歌单，先创建一个</div>'}</div>
+      <form class="inline-form" data-form="new-playlist">
+        <input name="name" type="text" maxlength="40" placeholder="新建歌单并添加" autocomplete="off">
+        <button class="btn" type="submit">创建</button>
+      </form>
+      <div class="modal-actions">
+        <button type="button" class="btn ghost" data-act="modal-close">完成</button>
+      </div>
+    </div>`, {
+    onMount: (modal, close) => {
+      modal.querySelectorAll('.pick-item').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const result = addTrackToPlaylist(btn.dataset.pl, track);
+          toast(result === 'added' ? '已加入歌单' : '该歌单已包含这首歌曲', result === 'added' ? 'success' : 'info');
+          close();
+        });
+      });
+      modal.querySelector('form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const input = modal.querySelector('input[name="name"]');
+        try {
+          const pl = createPlaylist(input.value);
+          addTrackToPlaylist(pl.id, track);
+          toast(`已创建「${pl.name}」并加入歌曲`, 'success');
+          close();
+        } catch (err) {
+          toast(err.message || '创建失败', 'error');
+          input.focus();
+        }
+      });
+      modal.querySelector('input[name="name"]')?.focus();
+    },
+  });
+}

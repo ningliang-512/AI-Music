@@ -1,0 +1,22 @@
+{
+  "id": "qqmusic_local",
+  "name": "QQ 音乐",
+  "baseUrl": "http://localhost:3500",
+  "search": {
+    "path": "/search",
+    "queryParam": "key",
+    "limitParam": "limit",
+    "list": "data.songs",
+    "id": "id",
+    "title": "title",
+    "artist": "artist",
+    "album": "album",
+    "duration": "duration",
+    "artwork": "artwork"
+  },
+  "stream": {
+    "path": "/song/url",
+    "idParam": "songmid",
+    "url": "data.url"
+  }
+}

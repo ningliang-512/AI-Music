@@ -1,0 +1,52 @@
+{
+  "note": "预置可信源清单：条目经审查（2026-12-18）并固定 sha256，运行时逐个校验哈希后默认启用；插件 srcUrl 只记录、不跟随更新。来源 maotoumao/MusicFreePlugins commit 3fa57cf37c100f32ca96e9199c6b008e79db28c1，源码哈希与审查报告一致，dist 由 tsc 4.9.4 自行构建。2026-12-18 实测歌词千寻取词失效（站点改版、选择器过期），0.6.0 起 enabled:false 禁用，歌词改走 QQ/网易云/波点内置接口；不改审查版插件代码硬凑。 0.13 起插件联网强制域名白名单（静态提取域名 + 本清单 extraDomains，逐项按插件实际调用核对；gitee.com 仅 srcUrl 字面量、运行时不访问，未列入 extraDomains 但仍在静态域名中）。",
+  "plugins": [
+    {
+      "file": "bilibili.js",
+      "name": "bilibili",
+      "version": "0.2.3",
+      "sha256": "e5a1b7b47d52f77eb01e65f231c1d2d6969f3a0a0a4cc70de7209264dde52280",
+      "source": "预置可信源（MusicFree 官方示例插件，固定 commit 3fa57cf37c10 自行构建）",
+      "extraDomains": [
+        "api.bilibili.com",
+        "search.bilibili.com",
+        "space.bilibili.com",
+        "www.bilibili.com",
+        "s1.hdslb.com"
+      ]
+    },
+    {
+      "file": "maoerfm.js",
+      "name": "猫耳FM",
+      "version": "0.1.4",
+      "sha256": "260477765b59b6668ccbadb6945d17c4a0e74c0039d61cb76611b26ae7db1196",
+      "source": "预置可信源（MusicFree 官方示例插件，固定 commit 3fa57cf37c10 自行构建）",
+      "extraDomains": [
+        "m.missevan.com",
+        "www.missevan.com"
+      ]
+    },
+    {
+      "file": "audiomack.js",
+      "name": "Audiomack",
+      "version": "0.0.2",
+      "sha256": "9ea7a56de8334401dcf866a9b10813ddea8bd333a2d6168bb8a3addff4f59aa4",
+      "source": "预置可信源（MusicFree 官方示例插件，固定 commit 3fa57cf37c10 自行构建）",
+      "extraDomains": [
+        "api.audiomack.com",
+        "audiomack.com"
+      ]
+    },
+    {
+      "file": "geciqianxun.js",
+      "name": "歌词千寻",
+      "version": "0.0.0",
+      "enabled": false,
+      "sha256": "5eb7b9a8218a870e7aa133710bc7f54d8e3c6a0677f20df4760412ae4967e4ec",
+      "source": "预置可信源（MusicFree 官方示例插件，固定 commit 3fa57cf37c10 自行构建）",
+      "extraDomains": [
+        "so.lrcgc.com"
+      ]
+    }
+  ]
+}

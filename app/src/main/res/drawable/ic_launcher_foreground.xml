@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 由 sonic-player/assets/icon.svg 的五根音量柱转制（渐变改为紫→青分段纯色）。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <path
+        android:strokeColor="#7c5cff"
+        android:strokeWidth="26"
+        android:strokeLineCap="round"
+        android:pathData="M168,304 L168,244" />
+    <path
+        android:strokeColor="#6a6df0"
+        android:strokeWidth="26"
+        android:strokeLineCap="round"
+        android:pathData="M218,344 L218,208" />
+    <path
+        android:strokeColor="#4f8fe0"
+        android:strokeWidth="26"
+        android:strokeLineCap="round"
+        android:pathData="M268,324 L268,188" />
+    <path
+        android:strokeColor="#35b2d4"
+        android:strokeWidth="26"
+        android:strokeLineCap="round"
+        android:pathData="M318,352 L318,220" />
+    <path
+        android:strokeColor="#22d3ee"
+        android:strokeWidth="26"
+        android:strokeLineCap="round"
+        android:pathData="M368,296 L368,252" />
+</vector>

@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f6f6f4">
+  <!-- 封面防盗链：bilibili hdslb / 猫耳 maoercdn 按 Referer 拦截外站引用，
+       不发 Referer 即可正常加载（真机实测）；同时覆盖 CSS 背景封面 -->
+  <meta name="referrer" content="no-referrer">
+  <script>
+    // 首屏前恢复深浅色选择（默认浅色），避免闪屏；与 ui/theme.js 同源
+    try {
+      var saved = JSON.parse(localStorage.getItem('sonic.v1.settings') || '{}');
+      if (saved && saved.data && saved.data.theme === 'dark') {
+        document.documentElement.dataset.theme = 'dark';
+        document.querySelector('meta[name="theme-color"]').setAttribute('content', '#0b0d0e');
+      }
+    } catch (e) { /* 忽略损坏的本地设置 */ }
+  </script>
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" href="./assets/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="./assets/icon.svg">
+  <title>Sonic · 多音源音乐播放器</title>
+  <link rel="stylesheet" href="./src/styles.css">
+</head>
+<body>
+  <div id="app">
+    <!-- 桌面侧栏 -->
+    <aside class="sidebar" id="sidebar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span class="brand-name">Sonic</span>
+      </div>
+
+      <nav class="nav" id="nav" aria-label="主导航">
+        <button class="nav-item" data-route="discover" data-icon="compass">
+          <span class="nav-label">发现</span>
+        </button>
+        <button class="nav-item" data-route="search" data-icon="search">
+          <span class="nav-label">搜索</span>
+        </button>
+        <button class="nav-item" data-route="local" data-icon="folder">
+          <span class="nav-label">本地音乐</span>
+        </button>
+        <button class="nav-item" data-route="favorites" data-icon="heart">
+          <span class="nav-label">我的收藏</span>
+        </button>
+        <button class="nav-item" data-route="history" data-icon="clock">
+          <span class="nav-label">播放历史</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-section">
+        <div class="sidebar-head">
+          <span>我的歌单</span>
+          <button class="icon-btn" id="createPlaylistBtn" title="新建歌单" aria-label="新建歌单">+</button>
+        </div>
+        <div class="playlist-nav" id="playlistNav"></div>
+      </div>
+
+      <button class="nav-item sidebar-footer" data-route="settings" data-icon="settings">
+        <span class="nav-label">设置</span>
+      </button>
+    </aside>
+
+    <!-- 主区域 -->
+    <main class="main" id="main">
+      <header class="topbar">
+        <button class="icon-btn back-btn" id="backBtn" title="返回" aria-label="返回" hidden>‹</button>
+        <div class="searchbox" role="search">
+          <svg viewBox="0 0 24 24" class="ico" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+          <input id="searchInput" type="search" placeholder="搜索歌曲、艺人、专辑" autocomplete="off" spellcheck="false" aria-label="搜索">
+          <kbd class="kbd">Ctrl K</kbd>
+        </div>
+        <button class="icon-btn theme-btn" id="themeBtn" title="切换到深色" aria-label="切换到深色"></button>
+      </header>
+      <section id="view" class="view" aria-live="polite"></section>
+    </main>
+
+    <!-- 桌面播放条 / 移动迷你播放条 -->
+    <footer class="playerbar" id="playerbar" aria-label="播放控制">
+      <div class="pb-track">
+        <div class="pb-cover" id="pbCover"></div>
+        <div class="pb-meta">
+          <div class="pb-title" id="pbTitle">未在播放</div>
+          <div class="pb-artist" id="pbArtist">选择一首歌曲开始</div>
+        </div>
+        <button class="icon-btn pb-fav" id="pbFav" title="收藏" aria-label="收藏">
+          <svg viewBox="0 0 24 24" class="ico act-fav"><path d="M12 20s-7-4.4-7-9.4A3.9 3.9 0 0 1 12 8a3.9 3.9 0 0 1 7 2.6C19 15.6 12 20 12 20z"/></svg>
+        </button>
+      </div>
+
+      <div class="pb-center">
+        <div class="pb-controls">
+          <button class="icon-btn" id="shuffleBtn" title="随机播放" aria-label="随机播放">
+            <svg viewBox="0 0 24 24" class="ico"><path d="M4 7h3l10 10h3M4 17h3L17 7h3"/><path d="M18 4l2 3-2 3M18 14l2 3-2 3"/></svg>
+          </button>
+          <button class="icon-btn" id="prevBtn" title="上一首" aria-label="上一首">
+            <svg viewBox="0 0 24 24" class="ico"><path d="M7 5v14"/><path d="M19 5L9 12l10 7z" fill="currentColor" stroke="none"/></svg>
+          </button>
+          <button class="play-btn" id="playBtn" title="播放/暂停" aria-label="播放">
+            <svg viewBox="0 0 24 24" class="ico play-icon"><path d="M8 5l12 7-12 7z" fill="currentColor" stroke="none"/></svg>
+            <svg viewBox="0 0 24 24" class="ico pause-icon" hidden><path d="M8 5h3v14H8zM13 5h3v14h-3z" fill="currentColor" stroke="none"/></svg>
+          </button>
+          <button class="icon-btn" id="nextBtn" title="下一首" aria-label="下一首">
+            <svg viewBox="0 0 24 24" class="ico"><path d="M17 5v14"/><path d="M5 5l10 7L5 19z" fill="currentColor" stroke="none"/></svg>
+          </button>
+          <button class="icon-btn" id="repeatBtn" title="循环模式" aria-label="循环模式">
+            <svg viewBox="0 0 24 24" class="ico"><path d="M17 3l3 3-3 3"/><path d="M20 6H8a5 5 0 0 0-5 5"/><path d="M7 21l-3-3 3-3"/><path d="M4 18h12a5 5 0 0 0 5-5"/></svg>
+            <span class="repeat-one" hidden>1</span>
+          </button>
+        </div>
+        <div class="pb-progress">
+          <span class="time" id="curTime">0:00</span>
+          <input type="range" id="seekBar" min="0" max="1000" value="0" step="1" aria-label="播放进度">
+          <span class="time" id="durTime">0:00</span>
+        </div>
+      </div>
+
+      <div class="pb-right">
+        <button class="icon-btn" id="muteBtn" title="静音" aria-label="静音">
+          <svg viewBox="0 0 24 24" class="ico" id="volIcon"><path d="M4 9v6h4l5 4V5L8 9z" fill="currentColor" stroke="none"/><path d="M17 9a4 4 0 0 1 0 6"/><path d="M19.5 6.5a8 8 0 0 1 0 11"/></svg>
+        </button>
+        <input type="range" id="volumeBar" min="0" max="100" value="80" aria-label="音量">
+        <button class="icon-btn" id="queueBtn" title="播放队列" aria-label="播放队列">
+          <svg viewBox="0 0 24 24" class="ico"><path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1" fill="currentColor" stroke="none"/><circle cx="4" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="4" cy="18" r="1" fill="currentColor" stroke="none"/></svg>
+        </button>
+        <button class="icon-btn expand-btn" id="expandBtn" title="展开播放页" aria-label="展开播放页">
+          <svg viewBox="0 0 24 24" class="ico"><path d="M4 14v6h6M20 10V4h-6M20 4l-7 7M4 20l7-7"/></svg>
+        </button>
+      </div>
+    </footer>
+
+    <!-- 移动端底部标签栏 -->
+    <nav class="tabbar" id="tabbar" aria-label="底部导航">
+      <button data-route="discover" data-icon="compass"><span>发现</span></button>
+      <button data-route="local" data-icon="folder"><span>本地</span></button>
+      <button data-route="library" data-icon="list"><span>歌单</span></button>
+      <button data-route="history" data-icon="clock"><span>历史</span></button>
+      <button data-route="settings" data-icon="settings"><span>我的</span></button>
+    </nav>
+  </div>
+
+  <!-- 移动端全屏播放页 -->
+  <div class="sheet" id="sheet" hidden aria-label="正在播放">
+    <div class="sheet-bg" id="sheetBg" aria-hidden="true"></div>
+    <div class="sheet-grab" aria-hidden="true"></div>
+    <div class="sheet-head">
+      <button class="icon-btn" id="sheetClose" aria-label="收起">
+        <svg viewBox="0 0 24 24" class="ico"><path d="M6 9l6 6 6-6"/></svg>
+      </button>
+      <span class="sheet-label">正在播放</span>
+      <span class="sheet-head-actions">
+        <button class="icon-btn" id="sheetQueue" aria-label="播放队列">
+          <svg viewBox="0 0 24 24" class="ico"><path d="M8 6h12M8 12h12M8 18h12"/><circle cx="4" cy="6" r="1" fill="currentColor" stroke="none"/><circle cx="4" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="4" cy="18" r="1" fill="currentColor" stroke="none"/></svg>
+        </button>
+        <button class="icon-btn" id="sheetMore" aria-label="更多">⋯</button>
+      </span>
+    </div>
+    <div class="sheet-pager" id="sheetPager">
+      <div class="sheet-pages" id="sheetPages">
+        <section class="sheet-page page-cover" aria-label="封面">
+          <div class="sheet-art" id="sheetArt"></div>
+          <div class="sheet-meta">
+            <div class="sheet-title" id="sheetTitle">未在播放</div>
+            <div class="sheet-artist" id="sheetArtist">—</div>
+            <div class="sheet-source" id="sheetSource"></div>
+            <div class="sheet-tools">
+              <button type="button" class="sheet-eq" id="sheetEq" data-act="open-eq" aria-label="均衡器设置">音效 · 读取中</button>
+              <button type="button" class="sheet-eq" id="sheetSpeed" aria-label="播放倍速">倍速 1x</button>
+            </div>
+          </div>
+          <div class="sheet-hint">左滑看歌词 · 双击封面收藏</div>
+        </section>
+        <section class="sheet-page page-lyrics" aria-label="歌词页">
+          <div class="lyric-tools">
+            <button type="button" class="sheet-eq" id="lyricSettingsBtn" aria-label="歌词显示设置">歌词设置</button>
+          </div>
+          <div class="sheet-lyrics" id="sheetLyrics" aria-label="歌词"><div class="lyric-empty">暂无歌词</div></div>
+        </section>
+      </div>
+    </div>
+    <div class="sheet-dots" id="sheetDots" role="tablist" aria-label="封面与歌词切换">
+      <button class="dot-page on" data-page="0" aria-label="封面页"></button>
+      <button class="dot-page" data-page="1" aria-label="歌词页"></button>
+    </div>
+    <div class="sheet-progress">
+      <div class="wave" id="sheetWave" aria-hidden="true"><div class="wave-bars"></div><div class="wave-fill"><div class="wave-bars"></div></div></div>
+      <input type="range" id="sheetSeek" min="0" max="1000" value="0" step="1" aria-label="播放进度">
+      <div class="sheet-times"><span id="sheetCur">0:00</span><span id="sheetDur">0:00</span></div>
+    </div>
+    <div class="sheet-controls">
+      <button class="icon-btn" id="sheetShuffle" aria-label="随机播放">
+        <svg viewBox="0 0 24 24" class="ico"><path d="M4 7h3l10 10h3M4 17h3L17 7h3"/><path d="M18 4l2 3-2 3M18 14l2 3-2 3"/></svg>
+      </button>
+      <button class="icon-btn" id="sheetPrev" aria-label="上一首">
+        <svg viewBox="0 0 24 24" class="ico"><path d="M7 5v14"/><path d="M19 5L9 12l10 7z" fill="currentColor" stroke="none"/></svg>
+      </button>
+      <button class="play-btn lg" id="sheetPlay" aria-label="播放/暂停">
+        <svg viewBox="0 0 24 24" class="ico play-icon"><path d="M8 5l12 7-12 7z" fill="currentColor" stroke="none"/></svg>
+        <svg viewBox="0 0 24 24" class="ico pause-icon" hidden><path d="M8 5h3v14H8zM13 5h3v14h-3z" fill="currentColor" stroke="none"/></svg>
+      </button>
+      <button class="icon-btn" id="sheetNext" aria-label="下一首">
+        <svg viewBox="0 0 24 24" class="ico"><path d="M17 5v14"/><path d="M5 5l10 7L5 19z" fill="currentColor" stroke="none"/></svg>
+      </button>
+      <button class="icon-btn" id="sheetRepeat" aria-label="循环模式">
+        <svg viewBox="0 0 24 24" class="ico"><path d="M17 3l3 3-3 3"/><path d="M20 6H8a5 5 0 0 0-5 5"/><path d="M7 21l-3-3 3-3"/><path d="M4 18h12a5 5 0 0 0 5-5"/></svg>
+      </button>
+    </div>
+    <div class="sheet-volume">
+      <span>音量</span>
+      <input type="range" id="sheetVolume" min="0" max="100" value="80" aria-label="音量">
+    </div>
+  </div>
+
+  <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+  <div class="modal-root" id="modalRoot" hidden></div>
+  <div class="scrim" id="scrim" hidden></div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

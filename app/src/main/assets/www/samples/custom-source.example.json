@@ -1,0 +1,23 @@
+{
+  "id": "mock_netease",
+  "name": "Mock 网易云",
+  "baseUrl": "http://localhost:8787/netease",
+  "token": "demo-token",
+  "search": {
+    "path": "/v1/search",
+    "queryParam": "keyword",
+    "list": "result.songs",
+    "id": "id",
+    "title": "name",
+    "artist": "ar.0.name",
+    "album": "al.name",
+    "duration": "dt",
+    "durationUnit": "ms",
+    "artwork": "al.picUrl"
+  },
+  "stream": {
+    "path": "/v1/song/url",
+    "idParam": "id",
+    "url": "data.0.url"
+  }
+}

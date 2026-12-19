@@ -1,0 +1,22 @@
+{
+  "id": "bodian_local",
+  "name": "波点音乐",
+  "baseUrl": "http://localhost:3200",
+  "search": {
+    "path": "/search",
+    "queryParam": "q",
+    "limitParam": "limit",
+    "list": "data.songs",
+    "id": "id",
+    "title": "title",
+    "artist": "artist",
+    "album": "album",
+    "duration": "duration",
+    "artwork": "artwork"
+  },
+  "stream": {
+    "path": "/song/url",
+    "idParam": "id",
+    "url": "data.url"
+  }
+}
