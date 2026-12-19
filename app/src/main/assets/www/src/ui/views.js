@@ -937,6 +937,12 @@ function aboutView() {
       </div>
     </section>
     <div class="menu-card">
+      <button type="button" class="menu-row" data-act="update-check">
+        <span class="g-ico g-about">${icon('info', 'ico')}</span>
+        <span class="mr-main"><span class="mr-title">检查更新</span>
+        <span class="mr-sub">当前 ${escapeHtml(APP_VERSION)} · 来自 GitHub Release</span></span>
+        <span class="mr-chev">${icon('chevron', 'ico')}</span>
+      </button>
       ${menuRow({ nav: 'settings/changelog', ico: 'list', cls: 'g-about', title: '版本更新日志', sub: latest ? `${latest.version}：${[...(latest.added || []), ...(latest.improved || []), ...(latest.fixed || [])][0] || ''}` : '' })}
     </div>
     <section class="card">

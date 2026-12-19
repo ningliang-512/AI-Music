@@ -4,9 +4,19 @@
  * { version, date, added?: [], improved?: [], fixed?: [] }，每条一句话人话要点。
  * APP_VERSION 须与 app/build.gradle.kts 的 versionName 同步。
  */
-export const APP_VERSION = '0.24.0';
+export const APP_VERSION = '0.25.0';
 
 export const CHANGELOG = [
+  {
+    version: '0.25.0',
+    date: '2026-12-20',
+    added: [
+      '应用内检查更新：「我的→关于 Sonic」手动检查，启动每天至多自动查一次；有新版可下载并覆盖安装（保留登录与数据），也可稍后或跳过此版本',
+    ],
+    improved: [
+      '更新包经 SHA256、包名、版本与签名校验后才安装，签名不一致直接拒绝，避免卸载丢数据',
+    ],
+  },
   {
     version: '0.24.0',
     date: '2026-12-20',

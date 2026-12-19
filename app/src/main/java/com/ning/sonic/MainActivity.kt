@@ -276,6 +276,12 @@ class MainActivity : Activity() {
         }
 
         webView.addJavascriptInterface(SonicBridge(), "SonicNative")
+        UpdateManager.listener = { json ->
+            runOnUiThread {
+                webView.evaluateJavascript(
+                    "window.__sonicUpdateEvent && window.__sonicUpdateEvent(" + JSONObject.quote(json.toString()) + ")", null)
+            }
+        }
         webView.loadUrl("https://appassets.androidplatform.net/assets/www/index.html")
 
         connectController()
@@ -1400,6 +1406,25 @@ class MainActivity : Activity() {
                 .put("playing", cachedPlaying)
                 .toString()
         }
+
+        /** 0.25 应用内检查更新 */
+        @JavascriptInterface
+        fun updateCheck(manual: Boolean) { UpdateManager.check(this@MainActivity, manual) }
+
+        @JavascriptInterface
+        fun updateDownload() { UpdateManager.download(this@MainActivity) }
+
+        @JavascriptInterface
+        fun updateInstall(): String = UpdateManager.install(this@MainActivity)
+
+        @JavascriptInterface
+        fun updateSkip(version: String) { UpdateManager.skip(this@MainActivity, version) }
+
+        @JavascriptInterface
+        fun updateState(): String = UpdateManager.stateJson().toString()
+
+        @JavascriptInterface
+        fun updateOpenRelease() { runOnUiThread { UpdateManager.openRelease(this@MainActivity) } }
 
         /** 同步查询当前原生播放状态（页面重载后恢复 UI 用，0.15 含曲目/进度/序号）。 */
         @JavascriptInterface

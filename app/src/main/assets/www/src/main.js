@@ -22,7 +22,7 @@ import { initPlayerbar, isSheetOpen, closeSheet, openSleepModal } from './ui/pla
 import { initGestures, bindHistorySwipe, isTrackMenuOpen, closeTrackMenu, isQueueOpen, closeQueue } from './ui/gestures.js';
 import { buzz } from './core/haptics.js';
 import { initTheme, applyTheme } from './ui/theme.js';
-import { toast, promptDialog, confirmDialog, openAddToPlaylist, isModalOpen, closeModal } from './ui/modals.js';
+import { toast, promptDialog, confirmDialog, openAddToPlaylist, isModalOpen, closeModal, openModal } from './ui/modals.js';
 import { parseShareLink, openOutchainDialog } from './ui/outchain.js';
 import {
   importFromUrl, importConfig, registerCustomSources, removeCustomSource,
@@ -260,6 +260,12 @@ function deleteHistoryTrack(id) {
 
 async function handleAction(act, el) {
   switch (act) {
+    case 'update-check': {
+      if (!window.SonicNative?.updateCheck) { toast('检查更新仅在安卓应用内可用', 'info'); return; }
+      toast('正在检查更新…', 'info');
+      window.SonicNative.updateCheck(true);
+      return;
+    }
     case 'fav': {
       const track = trackById(el.dataset.id);
       if (!track) return;
@@ -1150,6 +1156,39 @@ window.__sonicLocalMediaChanged = () => {
   }
   render();
 };
+/* 0.25 应用内更新事件 */
+let updateModalVersion = '';
+window.__sonicUpdateEvent = (json) => {
+  let st; try { st = JSON.parse(json); } catch { return; }
+  const bridge = window.SonicNative;
+  if (st.status === 'latest' && st.manual) toast(`已是最新版本 ${st.current}`, 'success');
+  else if (st.status === 'available') {
+    if (updateModalVersion === st.version && isModalOpen()) return;
+    updateModalVersion = st.version;
+    const notes = String(st.notes || '').slice(0, 600).replace(/[<>&"]/g, '');
+    openModal(`<div class="modal-body"><h2 class="modal-title">发现新版本 ${st.version}</h2>
+      <p class="muted">当前 ${st.current}，覆盖安装保留登录与数据。</p>
+      ${notes ? `<p class="muted" style="white-space:pre-wrap">${notes}</p>` : ''}
+      <div class="modal-actions">
+        <button type="button" class="btn ghost" id="updSkip">跳过此版本</button>
+        <button type="button" class="btn ghost" data-act="modal-close">稍后</button>
+        <button type="button" class="btn" id="updDl">下载更新</button>
+      </div></div>`, { onMount: (modal, close) => {
+        modal.querySelector('#updSkip').onclick = () => { bridge?.updateSkip?.(st.version); close(); };
+        modal.querySelector('#updDl').onclick = () => { close(); toast('开始下载更新…', 'info'); bridge?.updateDownload?.(); };
+      } });
+  } else if (st.status === 'downloading') {
+    if (st.progress % 25 === 0 && st.progress > 0) toast(`更新下载中 ${st.progress}%`, 'info');
+  } else if (st.status === 'downloaded') {
+    const playing = player.status === 'playing';
+    confirmDialog({ title: '更新已下载', message: `Sonic ${st.version} 已校验通过。${playing ? '安装后应用将重启并中断当前播放。' : ''}现在安装吗？`, confirmText: '安装' })
+      .then((ok) => { if (ok) { const err = bridge?.updateInstall?.(); if (err) toast(err, 'warn'); } });
+  } else if (st.status === 'error' && st.manual) {
+    toast(st.error || '更新失败', 'error', { actionLabel: '打开 Release 页', duration: 6000,
+      onAction: () => bridge?.updateOpenRelease?.() });
+  }
+};
+setTimeout(() => { try { window.SonicNative?.updateCheck?.(false); } catch {} }, 4000);
 window.__sonicQqLoginChanged = () => render();
 window.__sonicNeteaseLoginChanged = () => render();
 window.__sonicBodianLoginChanged = () => render();

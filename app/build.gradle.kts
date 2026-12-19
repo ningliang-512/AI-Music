@@ -12,8 +12,8 @@ android {
         // minSdk 26：Media3 与 WebViewAssetLoader 的舒适下限；ning 的 Find X9 Pro 远高于此。
         minSdk = 26
         targetSdk = 35
-        versionCode = 32
-        versionName = "0.24.0"
+        versionCode = 33
+        versionName = "0.25.0"
     }
 
     buildFeatures {
@@ -21,8 +21,29 @@ android {
         buildConfig = true
     }
 
+    signingConfigs {
+        // 0.25：Release 必须用长期签名（debug.keystore），配置读 gitignore 的 keystore.properties；
+        // 缺失时 release 构建直接失败，禁止静默换签名导致覆盖安装丢数据。
+        create("release") {
+            val propsFile = rootProject.file("keystore.properties")
+            val wantRelease = gradle.startParameter.taskNames.any { it.contains("Release") }
+            if (propsFile.exists()) {
+                val props = propsFile.readLines().mapNotNull {
+                    val i = it.indexOf('='); if (i > 0) it.substring(0, i).trim() to it.substring(i + 1).trim() else null
+                }.toMap()
+                storeFile = file(props.getValue("storeFile"))
+                storePassword = props.getValue("storePassword")
+                keyAlias = props.getValue("keyAlias")
+                keyPassword = props.getValue("keyPassword")
+            } else if (wantRelease) {
+                throw GradleException("keystore.properties 缺失：Release 构建需要长期签名配置（不入库，见 docs）")
+            }
+        }
+    }
+
     buildTypes {
         release {
+            signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
