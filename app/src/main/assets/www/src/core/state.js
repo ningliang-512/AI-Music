@@ -39,6 +39,7 @@ export const state = {
   routeParam: null,
   query: '',
   sourceFilter: 'all',
+  searchFilters: { excludePreview: false }, // 0.32 搜索筛选（仅内存，不进备份）
   search: { status: 'idle', tracks: [], errors: [], seq: 0 },
   discover: { status: 'idle', tracks: [], errors: [] },
   // 0.29 本地每日推荐：status idle/loading/ok/empty/cold/error/off

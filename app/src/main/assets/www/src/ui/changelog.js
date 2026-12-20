@@ -4,9 +4,15 @@
  * { version, date, added?: [], improved?: [], fixed?: [] }，每条一句话人话要点。
  * APP_VERSION 须与 app/build.gradle.kts 的 versionName 同步。
  */
-export const APP_VERSION = '0.31.2';
+export const APP_VERSION = '0.32.0';
 
 export const CHANGELOG = [
+  {
+    version: '0.32.0',
+    date: '2026-12-20',
+    added: ['搜索高级筛选：来源筛选按完整来源（含折叠版本）计数并提升该来源版本为代表；可排除已标记试听（仅 iTunes 等搜索时标记的来源，QQ/网易云/波点不标记）；原唱优先沿用排序，音质因搜索无字段暂不筛选'],
+    fixed: ['选某个来源时，同曲在该来源的版本不再因折叠而消失'],
+  },
   {
     version: '0.31.2',
     date: '2026-12-20',

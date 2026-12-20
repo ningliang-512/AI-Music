@@ -14,6 +14,7 @@ import { statsQuery, formatListenMs } from '../core/stats.js';
 import { loadHealth, summarizeHealth } from '../core/source-health.js';
 import { loadDiagnostics } from '../core/playback-diagnostics.js';
 import { DAILY_REC_LABEL, HOT_REC_LABEL } from '../core/recommendation.js';
+import { countBySource, filterSearchResults } from '../core/search-filters.js';
 
 function qqNativeStatus() {
   try { return JSON.parse(window.SonicNative.qqStatus()); }
@@ -186,16 +187,22 @@ export function discoverView() {
 /* -------------------------------- 搜索 -------------------------------- */
 
 function filterChips(tracks) {
-  const counts = new Map();
-  tracks.forEach((t) => counts.set(t.source, (counts.get(t.source) || 0) + 1));
+  // 0.32：按完整来源计数（主曲目 + altTracks 折叠版本）
+  const counts = countBySource(tracks);
   const chips = [{ id: 'all', label: '全部', count: tracks.length }];
   visibleSourceList().forEach((s) => {
     if (counts.has(s.id)) chips.push({ id: s.id, label: s.name, count: counts.get(s.id) });
   });
+  const excludePreview = !!state.searchFilters?.excludePreview;
   return `<div class="chips">${chips.map((c) => `
     <button class="chip ${state.sourceFilter === c.id ? 'on' : ''}" data-act="filter" data-source="${escapeHtml(c.id)}">
       ${escapeHtml(c.label)}<span>${c.count}</span>
-    </button>`).join('')}</div>`;
+    </button>`).join('')}</div>
+  <div class="filter-panel">
+    <button class="chip ${excludePreview ? 'on' : ''}" data-act="filter-preview" aria-pressed="${excludePreview}">排除已标记试听</button>
+    <span class="chip on" title="沿用现有排序">原唱优先</span>
+    <span class="filter-note">试听标记仅 iTunes 等来源在搜索时提供，QQ/网易云/波点不标记；音质搜索阶段无字段，暂不筛选</span>
+  </div>`;
 }
 
 export function searchView() {
@@ -215,7 +222,7 @@ export function searchView() {
   if (status === 'loading') {
     // 骨架屏 + 渐进结果（0.9）：先到先显示，剩余音源以骨架占位
     const pending = state.search.pending;
-    const filteredP = state.sourceFilter === 'all' ? tracks : tracks.filter((t) => t.source === state.sourceFilter);
+    const filteredP = filterSearchResults(tracks, state.sourceFilter, state.searchFilters);
     const note = pending > 0
       ? `<div class="search-progress"><span class="sp-dot"></span>已返回 ${tracks.length} 条，还在检索 ${pending} 个音源…</div>`
       : `<div class="search-progress"><span class="sp-dot"></span>正在检索全部音源…</div>`;
@@ -236,10 +243,12 @@ export function searchView() {
     };
   }
 
-  const filtered = state.sourceFilter === 'all' ? tracks : tracks.filter((t) => t.source === state.sourceFilter);
+  const filtered = filterSearchResults(tracks, state.sourceFilter, state.searchFilters);
   const body = filtered.length
     ? trackList(filtered)
-    : emptyState('没有找到匹配的歌曲', '换个关键词，或在设置中补齐音源配置');
+    : tracks.length
+      ? emptyState('筛选后没有结果', '当前来源/试听筛选把结果都过滤掉了', '<button class="btn" data-act="filter-clear">清除筛选</button>')
+      : emptyState('没有找到匹配的歌曲', '换个关键词，或在设置中补齐音源配置');
 
   return {
     html: `

@@ -277,6 +277,8 @@ h1, h2, h3, p { margin: 0; }
 .chip.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
 .chip.on span { color: var(--on-accent); opacity: 0.65; }
 .suggest { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+.filter-panel { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin: -2px 0 10px; }
+.filter-note { font-size: 11px; color: var(--mute); line-height: 1.4; }
 
 /* ------------------------- 发现页：音源列表行 ------------------------- */
 

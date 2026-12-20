@@ -23,6 +23,7 @@ node test/test-playlist-exchange.mjs  # 0.27 歌单导入导出 JSON/TXT
 node test/test-quality.mjs  # 0.16 音质档位映射/降档上限/插件与 LX 档位
 node test/test-queue-to-playlist.mjs  # 0.27 队列存为歌单白名单
 node test/test-rank.mjs  # 搜索排序：原唱优先/多源折叠
+node test/test-search-filters.mjs  # 0.32 搜索筛选：来源投影/计数、排除已标记试听
 node test/test-recommendation.mjs  # 0.29 本地每日推荐/相似歌曲
 node test/test-review171.mjs  # 0.17.1 外链无桥/DOM XSS 转义/pending 硬限/运行时淘汰
 node test/test-security.mjs  # 0.13 安全回归：密码不注入/域名白名单/内网阻断/降级/凭证外发

@@ -354,6 +354,16 @@ async function handleAction(act, el) {
       render();
       return;
     }
+    case 'filter-preview': {
+      patch({ searchFilters: { ...state.searchFilters, excludePreview: !state.searchFilters?.excludePreview } });
+      render();
+      return;
+    }
+    case 'filter-clear': {
+      patch({ sourceFilter: 'all', searchFilters: { excludePreview: false } });
+      render();
+      return;
+    }
     case 'play-recent': {
       const idx = state.history.findIndex((t) => t.id === el.dataset.id);
       if (idx >= 0) playTracks(state.history, idx);
