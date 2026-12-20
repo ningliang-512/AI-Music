@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.44.0 - 2026-12-21
+
+- [修复] 队列重复条目：每条队列项带独立 queueEntryId，原生 mediaId 下发条目 id，重启/Activity 重建对齐精确命中对应条目（同曲第二条不再跳回第一条）；旧队列恢复时补齐/修复重复 entryId，旧 mediaId=track.id 时优先保持当前下标。换源（自动/手动）替换当前条目保留原 entryId
+- [说明] 队列落盘 300 窗口语义：内存队列保留全量，落盘最多 300 条、取当前曲附近窗口（start=max(0,min(index-50,len-300))），落盘 index 为窗口内下标，恢复后队列即该窗口、窗口外条目不再回来
+- [新增] 歌单导出 TXT（每行「歌名 - 歌手」，与「导出 JSON」并列）；TXT 导入以最后一个分隔符切分，歌名含「 - 」不再错切
+- [安全] 歌单 JSON 导入校验：直接可播源白名单 + 各源 sourceId 格式 + access 合法枚举（null/vip/paid/preview）；未知源/格式非法/access 非枚举（含伪造 free）一律转 pending 待匹配并计数提示；备份 sanitizeTrack 的 access 同步枚举归一
+- [优化] 歌单导入/导出超 1000 首明确 toast 截断条数（导出元信息含 total/exported/truncated，导入忽略多余字段）；原生文件导出按扩展名推断 MIME（.txt/.log 为 text/plain）
+
 ## 0.43.0 - 2026-12-21
 
 - [优化] 状态栏适配：edge-to-edge + 原生 Insets 传 CSS 安全区变量（防双重避让）；状态栏/导航栏图标首帧与主题三档同步，原生持久化主题模式；系统启动页背景与应用背景对齐。媒体会话补 sessionActivity，点击通知/锁屏卡片回 Aoi

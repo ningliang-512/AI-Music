@@ -1480,7 +1480,12 @@ class MainActivity : Activity() {
                 try {
                     val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                         addCategory(Intent.CATEGORY_OPENABLE)
-                        type = "application/json"
+                        // 0.44 按扩展名推断 MIME：歌单 TXT/日志走 text/plain，其余 JSON
+                        type = if (fileName.lowercase().let { it.endsWith(".txt") || it.endsWith(".log") }) {
+                            "text/plain"
+                        } else {
+                            "application/json"
+                        }
                         putExtra(Intent.EXTRA_TITLE, fileName)
                     }
                     @Suppress("DEPRECATION")

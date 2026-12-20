@@ -27,6 +27,10 @@ const TRACK_WHITELIST = [
 ];
 
 const str = (v, max = 500) => (typeof v === 'string' ? v.slice(0, max) : null);
+
+/** 权益标注合法枚举（0.44）：只有这四种，伪造 'free' 等一律归一为 null。 */
+export const TRACK_ACCESS_VALUES = [null, 'vip', 'paid', 'preview'];
+export const normalizeTrackAccess = (v) => (TRACK_ACCESS_VALUES.includes(v) ? v : null);
 const num = (v) => (Number.isFinite(v) ? v : null);
 
 /** 去掉 URL 里可能带凭证的查询参数；非 http(s) 一律丢弃。 */
@@ -60,6 +64,7 @@ export function sanitizeTrack(t) {
     else if (k === 'artwork') out.artwork = sanitizeUrl(t.artwork);
     else out[k] = str(t[k], k === 'title' || k === 'artist' || k === 'album' ? 300 : 256);
   }
+  out.access = normalizeTrackAccess(t.access); // 0.44 非枚举（含伪造 free）→ null
   out.source = source;
   out.sourceId = sourceId;
   out.id = `${source}:${sourceId}`;

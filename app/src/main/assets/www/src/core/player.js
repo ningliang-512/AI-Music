@@ -14,6 +14,9 @@ import { validateAudioIntegrity } from './audio-validation.js';
 import {
   normalizeSpeed, extrapolatePosition, sleepStopsAtTrackEnd,
 } from './daily.js';
+import {
+  newQueueEntryId, ensureQueueEntryIds, findQueueEntryIndex, persistedQueueWindow,
+} from './queue-entry.js';
 
 /**
  * 播放器内核：队列 + 播放状态机。
@@ -190,7 +193,7 @@ async function nativeLoad(track, url, autoplay, seq, signal, startPosition = 0, 
     seq: seq || 0, // 原生层按序号丢弃过期 load，事件回传 seq 供 JS 校验
     startPositionMs: Math.max(0, Math.round((startPosition || 0) * 1000)),
     url: playUrl,
-    id: track.id,
+    id: track.queueEntryId || track.id, // 0.44 mediaId=条目 id，重复曲目对齐不串位
     title: track.title,
     artist: track.artist,
     album: track.album || '',
@@ -648,6 +651,10 @@ function beginResolve() {
 }
 
 async function attemptFallback(origTrack, origErr, chain) {
+  // 0.44 换源仍是同一队列条目：候选 tryLoad 与替换后条目都沿用原 entryId，
+  // 否则原生 mediaId 变化会让对齐跳到同曲的另一条重复项。
+  if (!origTrack.queueEntryId) origTrack.queueEntryId = newQueueEntryId();
+  const entryId = origTrack.queueEntryId;
   const tried = new Set([...(origTrack.triedSources || []), origTrack.source]);
   const notes = [];
   setPhase('switching'); // 0.36 持续状态反馈，不再 toast 打断
@@ -683,11 +690,11 @@ async function attemptFallback(origTrack, origErr, chain) {
     tried.add(cand.source);
     const token = ++loadToken;
     try {
-      const ok = await tryLoad(cand, { token, signal: beginResolve(), phase: 'switching' });
+      const ok = await tryLoad({ ...cand, queueEntryId: entryId }, { token, signal: beginResolve(), phase: 'switching' });
       if (!ok || chain !== fallbackChain) return true;
       // 切换成功：队列原位置替换为新源曲目，剩余备选留作下次换源
       const rest = candidates.filter((c) => c !== cand && !tried.has(c.source));
-      const persisted = queueTrack({ ...cand, altTracks: rest, triedSources: [...tried] });
+      const persisted = queueTrack({ ...cand, altTracks: rest, triedSources: [...tried] }, entryId);
       if (player.index >= 0 && player.index < player.queue.length) {
         player.queue[player.index] = persisted;
       }
@@ -781,10 +788,11 @@ export function manualCandidates() {
 export async function playManualSource(cand) {
   if (!cand || !player.track) return;
   const orig = player.track;
+  // 0.44 手动换源仍是同一队列条目，保留原 entryId
   const persisted = queueTrack({
     ...cand,
     altTracks: [orig, ...(orig.altTracks || [])].filter((t) => t.source !== cand.source),
-  });
+  }, orig.queueEntryId || newQueueEntryId());
   if (player.index >= 0 && player.index < player.queue.length) {
     player.queue[player.index] = persisted;
   }
@@ -795,13 +803,19 @@ export function isManualLocked() { return Boolean(manualSourceLock); }
 
 /* ------------------------------ 队列控制 ------------------------------ */
 
-/** 队列内存形态：保留 audioUrl 供立即播放；落盘时 persistQueue 统一剥离 http 地址。 */
-function queueTrack(t) {
+/**
+ * 队列内存形态：保留 audioUrl 供立即播放；落盘时 persistQueue 统一剥离 http 地址。
+ * 0.44 每次入队生成新 queueEntryId（同曲可重复出现、互不串位）；
+ * 仅换源替换当前条目时由调用方传入 preservedEntryId 沿用原条目身份。
+ */
+function queueTrack(t, preservedEntryId = null) {
   const p = toPersistedTrack(t);
+  p.queueEntryId = preservedEntryId || newQueueEntryId();
   p.audioUrl = t.audioUrl ?? null;
   if (Array.isArray(t.altTracks)) {
     p.altTracks = t.altTracks.slice(0, 4).map((a) => ({
       ...toPersistedTrack(a), audioUrl: a.audioUrl ?? null, altTracks: null,
+      queueEntryId: null, // 备选不是队列条目，不带条目身份
     }));
   }
   return p;
@@ -1111,15 +1125,12 @@ let lastPersistedPositionBucket = -1;
 
 function persistQueue() {
   try {
-    let queue = player.queue;
-    let index = player.index;
-    if (queue.length > 300) { // 落盘封顶：保留当前曲附近窗口，防配额溢出
-      const start = Math.max(0, Math.min(index - 50, queue.length - 300));
-      queue = queue.slice(start, start + 300);
-      index -= start;
-    }
+    // 0.44 窗口语义：内存队列全量；落盘最多 300 条，取当前曲附近窗口
+    // （start=max(0,min(index-50,len-300))）；落盘 index 为窗口内下标；
+    // 恢复后队列即该窗口，窗口外条目不再回来。见 queue-entry.js。
+    const { queue, index } = persistedQueueWindow(player.queue, player.index);
     const data = {
-      queue: queue.map(toPersistedTrack),
+      queue: queue.map((t) => ({ ...toPersistedTrack(t), queueEntryId: t.queueEntryId ?? null })),
       index,
       position: Math.floor(player.position || 0),
       savedAt: Date.now(),
@@ -1142,9 +1153,10 @@ function restoreQueue() {
   try {
     const data = storage.read('queue', null);
     if (!data || !Array.isArray(data.queue) || !data.queue.length) return;
-    const queue = data.queue
+    // 0.44 旧队列无 entryId 或 entryId 重复：补齐/修复，重复曲目各有身份
+    const queue = ensureQueueEntryIds(data.queue
       .filter((t) => t && t.source && t.sourceId != null)
-      .map(stripStoredAudioUrl);
+      .map(stripStoredAudioUrl));
     if (!queue.length) return;
     player.queue = queue;
     player.index = Math.max(0, Math.min(Number(data.index) || 0, queue.length - 1));
@@ -1163,7 +1175,7 @@ function restoreQueue() {
 /** 原生播放状态对齐：原生在播队列内曲目时，JS 下标/进度/状态跟随原生。 */
 function alignNativeState(ev) {
   if (!ev?.hasItem || !ev.mediaId) return;
-  const idx = player.queue.findIndex((t) => t.id === ev.mediaId);
+  const idx = findQueueEntryIndex(player.queue, ev.mediaId, player.index); // 0.44 entryId 精确对齐，旧 mediaId 优先当前下标
   if (idx < 0) return; // 原生在播队列外曲目：不打扰，用户点播时重新 load 对齐
   player.index = idx;
   player.track = player.queue[idx];

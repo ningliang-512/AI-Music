@@ -460,7 +460,8 @@ export function playlistView(id) {
   const sel = batch ? batch.selected : new Set();
   const actions = `
     <button class="btn" data-act="play-playlist" data-id="${escapeHtml(pl.id)}" ${playable.length ? '' : 'disabled'}>播放全部</button>
-    <button class="btn sm ghost" data-act="playlist-export" data-id="${escapeHtml(pl.id)}">导出</button>
+    <button class="btn sm ghost" data-act="playlist-export" data-id="${escapeHtml(pl.id)}">导出 JSON</button>
+    <button class="btn sm ghost" data-act="playlist-export-txt" data-id="${escapeHtml(pl.id)}">导出 TXT</button>
     <button class="btn sm ghost" data-act="playlist-batch" data-id="${escapeHtml(pl.id)}">${batch ? '完成' : '批量'}</button>
     <button class="btn sm ghost" data-act="rename-playlist" data-id="${escapeHtml(pl.id)}">重命名</button>
     <button class="btn sm ghost danger" data-act="delete-playlist" data-id="${escapeHtml(pl.id)}">删除</button>`;

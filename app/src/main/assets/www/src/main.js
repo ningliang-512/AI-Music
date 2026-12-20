@@ -21,7 +21,7 @@ import {
   canManualRefresh, REC_CACHE_KEY, filterRecTracksByFeedback,
 } from './core/recommendation.js';
 import { loadFeedback } from './core/recommendation-feedback.js';
-import { buildPlaylistExport, parsePlaylistImport } from './core/playlist-exchange.js';
+import { buildPlaylistExport, buildPlaylistTextExport, parsePlaylistImport } from './core/playlist-exchange.js';
 import {
   discoverView, searchView, localView, favoritesView, historyView, statsView, reportView,
   libraryView, playlistView, settingsView, playlistNavHtml,
@@ -47,6 +47,7 @@ const view = document.getElementById('view');
 const searchInput = document.getElementById('searchInput');
 
 let listContext = [];
+let pendingExportNotice = ''; // 0.44 歌单导出截断提示暂存，拼进原生导出结果 toast
 // 0.17.1：曲目缓存 LRU 上限，频繁搜索/渲染不无限涨 JS 堆
 const TRACK_CACHE_MAX = 600;
 const trackCache = new Map();
@@ -764,19 +765,32 @@ async function handleAction(act, el) {
       if (ok) toast('已从歌单移除', 'info');
       return;
     }
-    case 'playlist-export': {
+    case 'playlist-export':
+    case 'playlist-export-txt': {
       const pl = state.playlists.find((p) => p.id === el.dataset.id);
       if (!pl) return;
-      const text = JSON.stringify(buildPlaylistExport(pl, { appVersion: APP_VERSION }), null, 2);
-      const name = `sonic-playlist-${pl.name}.json`;
+      const isTxt = el.dataset.act === 'playlist-export-txt';
+      const built = isTxt
+        ? buildPlaylistTextExport(pl)
+        : buildPlaylistExport(pl, { appVersion: APP_VERSION });
+      const text = isTxt ? built.text : JSON.stringify(built, null, 2);
+      const name = `sonic-playlist-${pl.name}.${isTxt ? 'txt' : 'json'}`;
+      // 0.44 超 1000 首截断必须明说条数，不静默丢
+      const notice = built.truncatedCount
+        ? `歌单共 ${built.totalCount} 首，仅导出前 ${built.exportedCount} 首，截断 ${built.truncatedCount} 首`
+        : '';
       if (window.SonicNative?.backupExportFile) {
-        if (!window.SonicNative.backupExportFile(text, name)) toast('歌单过大，无法导出', 'error');
+        pendingExportNotice = notice;
+        if (!window.SonicNative.backupExportFile(text, name)) {
+          pendingExportNotice = '';
+          toast('歌单过大，无法导出', 'error');
+        }
       } else {
         const a = document.createElement('a');
-        a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+        a.href = URL.createObjectURL(new Blob([text], { type: isTxt ? 'text/plain' : 'application/json' }));
         a.download = name; a.click();
         setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-        toast('歌单已导出', 'success');
+        toast(`歌单已导出${notice ? `；${notice}` : ''}`, 'success');
       }
       return;
     }
@@ -954,13 +968,17 @@ function exportBackup(includeScripts) {
   }
 }
 
-window.__sonicBackupResult = (res) => toast(res?.message || '导出完成', res?.ok ? 'success' : 'info');
+window.__sonicBackupResult = (res) => {
+  const notice = pendingExportNotice;
+  pendingExportNotice = '';
+  toast(`${res?.message || '导出完成'}${notice ? `；${notice}` : ''}`, res?.ok ? 'success' : 'info');
+};
 let pendingImportKind = 'backup';
 function handlePlaylistImportText(text) {
   try {
     const parsed = parsePlaylistImport(text);
     const { playlist, added } = importPlaylist(parsed.name, parsed.tracks);
-    toast(`已导入「${playlist.name}」${added} 首${parsed.pendingCount ? `，${parsed.pendingCount} 首待匹配` : ''}`, 'success');
+    toast(`已导入「${playlist.name}」${added} 首${parsed.pendingCount ? `，${parsed.pendingCount} 首待匹配` : ''}${parsed.invalidCount ? `，其中 ${parsed.invalidCount} 首来源/格式无效已转待匹配` : ''}${parsed.truncatedCount ? `，文件超上限截断 ${parsed.truncatedCount} 首未导入` : ''}`, 'success');
     render();
   } catch (err) { toast(err.message || '导入失败', 'error'); }
 }

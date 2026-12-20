@@ -4,9 +4,15 @@
  * { version, date, added?: [], improved?: [], fixed?: [] }，每条一句话人话要点。
  * APP_VERSION 须与 app/build.gradle.kts 的 versionName 同步。
  */
-export const APP_VERSION = '0.43.0';
+export const APP_VERSION = '0.44.0';
 
 export const CHANGELOG = [
+  {
+    version: '0.44.0',
+    date: '2026-12-21',
+    added: ['歌单可导出 TXT（每行「歌名 - 歌手」）；导入/导出超 1000 首会明确提示截断条数，不再静默丢歌'],
+    fixed: ['队列里同一首歌出现多次时，重启或切回 App 不再跳回第一条；歌单导入校验来源与权益标注，未知来源或伪造免费标记的曲目转待匹配，不直接播放'],
+  },
   {
     version: '0.43.0',
     date: '2026-12-21',
