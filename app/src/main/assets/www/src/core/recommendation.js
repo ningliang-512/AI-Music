@@ -10,7 +10,8 @@
 * 本模块为纯逻辑 + 依赖注入（searchFn 由调用方传入 searchAll），
 * Node 单测可直接 import（test/test-recommendation.mjs）。
 */
-import { dedupeKey, upgradeArtworkUrl} from './utils.js';
+import { dedupeKey, upgradeArtworkUrl, normArtistKey} from './utils.js';
+import { summarizeFeedback, feedbackTrackKey} from './recommendation-feedback.js';
 import { statsTrackKey} from './stats.js';
 import { rankTracks} from '../sources/rank.js';
 
@@ -31,8 +32,7 @@ const d = String(date.getDate()).padStart(2, '0');
 return `${y}-${m}-${d}`;
 }
 
-const normArtist = (v) => String(v || '').toLowerCase()
-.replace(/[\s\-_·・,，.。'’"“”()（）[\]/\\:：;；!！?？&+*]+/g, '');
+const normArtist = normArtistKey; // 0.30 统一歌手归一口径
 
 const isUsableArtist = (a) => {
 const s = String(a || '').trim();
@@ -48,7 +48,8 @@ export const titleArtistKey = (t) => dedupeKey(t || {});
 * 已听集合双重口径：statsTrackKey（source:sourceId）+ 标题歌手归一键，
 * 覆盖历史/收藏/topTracks，同一首歌换源出现也被过滤。
 */
-export function buildProfile({ stats, favorites = [], history = []} = {}) {
+export function buildProfile({ stats, favorites = [], history = [], feedback = []} = {}) {
+const fb = summarizeFeedback(feedback);
 const heardKeys = new Set();
 const heardTitleArtist = new Set();
 const addHeard = (t) => {
@@ -90,7 +91,15 @@ counts.set(key, cur);
 .sort((a, b) => b.weight - a.weight)
 .forEach((c) => pushArtist(c.artist, c.weight, 'library'));
 
-return { artists, heardKeys, heardTitleArtist, topTracks};
+// 0.30 反馈：少推荐歌手从种子剔除；多来点歌手置顶补入
+const filtered = artists.filter((a) => !fb.lessArtists.has(normArtist(a.artist)));
+for (const [key, name] of fb.moreArtists) {
+if (fb.lessArtists.has(key)) continue;
+if (!filtered.some((a) => normArtist(a.artist) === key)) {
+filtered.unshift({ artist: name, weight: 0, from: 'feedback'});
+}
+}
+return { artists: filtered, heardKeys, heardTitleArtist, topTracks, feedback: fb};
 }
 
 /** 是否已听（双重口径任一命中即过滤）。 */
@@ -151,9 +160,9 @@ return out;
 * limit?:number, signal?:AbortSignal}} opts
 */
 export async function buildDailyRecommendations({
-stats, favorites = [], history = [], searchFn, limit = REC_LIMIT, signal,
+stats, favorites = [], history = [], feedback = [], searchFn, limit = REC_LIMIT, signal,
 } = {}) {
-const profile = buildProfile({ stats, favorites, history});
+const profile = buildProfile({ stats, favorites, history, feedback});
 const seeds = profile.artists.slice(0, REC_MAX_ARTISTS);
 if (!seeds.length) return { status: 'cold', tracks: [], artists: []};
 
@@ -172,6 +181,7 @@ for (const t of tracks) {
 if (!t || t.source === 'demo' || t.access === 'preview') continue;
 if (!artistMatches(t.artist, seed.artist)) continue;
 if (isHeard(t, profile)) continue;
+if (profile.feedback.dislikeKeys.has(feedbackTrackKey(t))) continue;
 candidates.push({ track: t, artist: seed.artist, reason: `因为你常听 ${seed.artist}`});
 }
 }
@@ -196,7 +206,8 @@ artists: seeds.map((s) => s.artist),
 * 相似歌曲（本地版）：同歌手聚合搜索，过滤种子曲本身（双重口径），
 * 跨源折叠。不预加载——仅用户点「发现相似歌曲」时调用。
 */
-export async function buildSimilarTracks(seedTrack, { searchFn, limit = REC_LIMIT, signal} = {}) {
+export async function buildSimilarTracks(seedTrack, { searchFn, limit = REC_LIMIT, signal, feedback = []} = {}) {
+const fb = summarizeFeedback(feedback);
 if (!seedTrack ||!isUsableArtist(seedTrack.artist)) {
 return { status: 'empty', tracks: []};
 }
@@ -208,6 +219,7 @@ for (const t of tracks || []) {
 if (!t || t.source === 'demo' || t.access === 'preview') continue;
 if (!artistMatches(t.artist, seedTrack.artist)) continue;
 if (statsTrackKey(t) === seedKey || titleArtistKey(t) === seedTitleArtist) continue;
+if (fb.dislikeKeys.has(feedbackTrackKey(t))) continue;
 candidates.push({
 track: t,
 artist: seedTrack.artist,
@@ -268,6 +280,13 @@ if (!raw || typeof raw!== 'object' || raw.date!== todayKey) return null;
 if (!Array.isArray(raw.tracks)) return null;
 const tracks = raw.tracks.map(cleanRecTrack).filter(Boolean);
 return { date: raw.date, generatedAt: Number(raw.generatedAt) || 0, tracks};
+}
+
+/** 0.30 P0-1：读当日缓存时按最新反馈再过滤，反馈立即生效不等跨日。 */
+export function filterRecTracksByFeedback(tracks, feedback = []) {
+const fb = summarizeFeedback(feedback);
+return (tracks || []).filter((t) => !fb.dislikeKeys.has(feedbackTrackKey(t))
+&& !fb.lessArtists.has(normArtist(t.recArtist || t.artist)));
 }
 
 /** 手动刷新限频判定（纯函数，单测覆盖）。 */

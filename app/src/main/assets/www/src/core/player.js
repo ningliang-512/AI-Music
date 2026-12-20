@@ -9,6 +9,7 @@ import { normalizeTier, effectiveCap, maxDowngradeRetries } from './quality.js';
 import { addHistory, replaceHistory } from './library.js';
 import { createPlaySession, statsBegin, statsUpdateTrack } from './stats.js';
 import { recordHealth } from './source-health.js';
+import { guidanceFor, recordDiagnostic } from './playback-diagnostics.js';
 import {
   normalizeSpeed, extrapolatePosition, sleepStopsAtTrackEnd,
 } from './daily.js';
@@ -260,7 +261,11 @@ if (nativeBridge) {
           emit('toast', { type: 'warn', message: '该档位播放失败，正在降档重试…' });
           loadTrack(player.track, { qualityCap: cap + 1 }).catch(fail);
         } else {
-          const err = new AppError('MEDIA_ERROR', ev.message || '音频播放出错', { retriable: true });
+          const nativeCode = ['MEDIA_NETWORK', 'MEDIA_DECODE', 'MEDIA_UNSUPPORTED', 'MEDIA_ABORTED']
+            .includes(ev.code) ? ev.code : 'MEDIA_ERROR';
+          const err = new AppError(nativeCode, ev.message || '音频播放出错', {
+            retriable: true, meta: { nativeCode: ev.nativeCode || '', causeClass: ev.causeClass || '' },
+          });
           handleLoadFailure(player.track, err).catch(() => fail(err));
         }
         break;
@@ -330,14 +335,37 @@ function emitPlayer() {
   }
 }
 
+let lastFailAttemptKey = '';
 function fail(err) {
   const appErr = err instanceof AppError
     ? err
     : new AppError('PLAYBACK_FAILED', err?.message || '播放失败', { cause: err, retriable: true });
   player.status = 'error';
-  player.error = { code: appErr.code, message: appErr.message, retriable: appErr.retriable };
+  const guide = guidanceFor(appErr.code);
+  player.error = {
+    code: appErr.code, message: appErr.message, retriable: appErr.retriable,
+    reason: guide.reason, action: guide.action,
+  };
+  // 0.30 P0-2：彻底失败记一条 play 失败（此前只有成功，成功率被高估）。
+  // 同一次尝试（loadToken+曲目+错误码）只记一次，多轮换源不重复计。
+  const track = player.track;
+  const attemptKey = `${loadToken}:${track?.id || ''}:${appErr.code}`;
+  if (track && attemptKey !== lastFailAttemptKey) {
+    lastFailAttemptKey = attemptKey;
+    recordHealth({
+      source: track.source, stage: 'play', ok: false,
+      error: `${appErr.code} ${appErr.message}`,
+    });
+    recordDiagnostic({
+      code: appErr.code, source: track.source,
+      title: track.title, artist: track.artist, message: appErr.message,
+    });
+  }
   emitPlayer();
-  emit('toast', { type: 'error', message: appErr.message });
+  emit('toast', {
+    type: 'error',
+    message: guide.known ? `${guide.reason}。${guide.action}` : appErr.message,
+  });
 }
 
 async function maybePlay() {

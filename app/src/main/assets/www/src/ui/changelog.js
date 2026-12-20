@@ -4,9 +4,18 @@
  * { version, date, added?: [], improved?: [], fixed?: [] }，每条一句话人话要点。
  * APP_VERSION 须与 app/build.gradle.kts 的 versionName 同步。
  */
-export const APP_VERSION = '0.29.0';
+export const APP_VERSION = '0.30.0';
 
 export const CHANGELOG = [
+  {
+    version: '0.30.0',
+    date: '2026-12-20',
+    added: [
+      '推荐反馈：长按歌曲可「不喜欢这首/少推荐这个歌手/多来点类似」，立即生效、可撤销，90 天后自动过期',
+      '播放故障诊断：播放失败会说明具体原因和下一步，账号与音源页可看最近故障记录',
+    ],
+    fixed: ['音源健康的播放成功率此前只统计成功，失败播放现在也计入'],
+  },
   {
     version: '0.29.0',
     date: '2026-12-20',

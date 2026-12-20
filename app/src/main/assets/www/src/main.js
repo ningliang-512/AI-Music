@@ -16,8 +16,9 @@ import {
 import { statsDeleteTrack, statsDeleteAll, statsRestore, statsQuery } from './core/stats.js';
 import {
   buildDailyRecommendations, localDateKey, serializeRecCache, parseRecCache,
-  canManualRefresh, REC_CACHE_KEY,
+  canManualRefresh, REC_CACHE_KEY, filterRecTracksByFeedback,
 } from './core/recommendation.js';
+import { loadFeedback } from './core/recommendation-feedback.js';
 import { buildPlaylistExport, parsePlaylistImport } from './core/playlist-exchange.js';
 import {
   discoverView, searchView, localView, favoritesView, historyView, statsView,
@@ -238,6 +239,14 @@ async function loadDiscover() {
    按本地日期缓存（白名单清洗），跨日刷新。失败只影响本区块，
    不影响继续听与热门推荐。设置关闭后不发任何偏好搜索。 */
 let dailyRecSeq = 0;
+// 0.30：反馈后立即从当前每日推荐移除命中曲目（不等刷新/跨日）
+window.addEventListener('sonic:feedback', () => {
+  const visible = filterRecTracksByFeedback(state.dailyRec.tracks || [], loadFeedback());
+  if (visible.length !== (state.dailyRec.tracks || []).length) {
+    patch({ dailyRec: { ...state.dailyRec, tracks: visible } });
+    if (parseRoute().name === 'discover') render();
+  }
+});
 let dailyRecLastManualMs = 0;
 async function loadDailyRec({ force = false } = {}) {
   if (state.settings.localRecommendEnabled === false) {
@@ -249,8 +258,10 @@ async function loadDailyRec({ force = false } = {}) {
   if (!force) {
     const cached = parseRecCache(storage.read(REC_CACHE_KEY, null), today);
     if (cached && cached.tracks.length) {
-      cacheTracks(cached.tracks);
-      patch({ dailyRec: { status: 'ok', tracks: cached.tracks, date: today } });
+      // 0.30 P0-1：缓存按最新反馈再过滤，不喜欢立即生效
+      const visible = filterRecTracksByFeedback(cached.tracks, loadFeedback());
+      cacheTracks(visible);
+      patch({ dailyRec: { status: 'ok', tracks: visible, date: today } });
       if (parseRoute().name === 'discover') render();
       return;
     }
@@ -264,6 +275,7 @@ async function loadDailyRec({ force = false } = {}) {
       favorites: state.favorites,
       history: state.history,
       searchFn: searchAll,
+      feedback: loadFeedback(),
     });
     if (seq !== dailyRecSeq) return;
     cacheTracks(res.tracks);

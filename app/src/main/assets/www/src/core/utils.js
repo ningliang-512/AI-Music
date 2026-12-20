@@ -73,6 +73,10 @@ export function formatTime(seconds) {
   return `${m}:${String(s).padStart(2, '0')}`;
 }
 
+/** 歌手归一键（0.30 统一口径）：画像/反馈/过滤共用，避免各模块规则不一致。 */
+export const normArtistKey = (v) => String(v || '').toLowerCase()
+  .replace(/[\s\-_·・,，.。'’"“”()（）[\]/\\:：;；!！?？&+*]+/g, '');
+
 /** 曲目唯一键：source + sourceId */
 export const trackKey = (t) => `${t.source}:${t.sourceId}`;
 

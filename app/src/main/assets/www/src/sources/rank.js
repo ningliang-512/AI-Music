@@ -140,6 +140,10 @@ return { score: Math.round(score * 10) / 10, parts};
 }
 
 /** 折叠键：标题核心+歌手；带降权词的版本单独成组，不与录音室版互相吞掉。 */
+/** 版本感知曲目键（0.30 推荐反馈）：与折叠同规则，Live/Remix/翻唱单独成组，
+ *  不喜欢录音室版不误伤其他版本。 */
+export function versionAwareTrackKey(track) { return collapseKey(track || {}, ''); }
+
 function collapseKey(track, queryLower) {
   // 标题太短/缺失时不折叠，避免把无关曲目误并成一组
   if (norm(track.title, { stripBrackets: true }).length < 2) {

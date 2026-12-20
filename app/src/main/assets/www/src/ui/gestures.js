@@ -8,6 +8,7 @@ import { coverHtml, badgeHtml, eqHtml } from './render.js';
 import { toast, openAddToPlaylist, promptDialog, openModal } from './modals.js';
 import { sourceName, searchAll } from '../sources/index.js';
 import { buildSimilarTracks, SIMILAR_LABEL } from '../core/recommendation.js';
+import { recordFeedback, undoFeedback, loadFeedback } from '../core/recommendation-feedback.js';
 import { openSheet, closeSheet } from './playerbar.js';
 import { buzz } from '../core/haptics.js';
 export { buzz };
@@ -62,6 +63,9 @@ export function openTrackMenu(track) {
       <button class="sm-item" data-menu="fav"><span class="sm-ico">${fav ? '♥' : '♡'}</span>${fav ? '取消收藏' : '收藏'}</button>
       <button class="sm-item" data-menu="playlist"><span class="sm-ico">＋</span>添加到歌单</button>
       <button class="sm-item" data-menu="similar"><span class="sm-ico">◎</span>发现相似歌曲<span class="sm-sub">${SIMILAR_LABEL}</span></button>
+      <button class="sm-item" data-menu="more-like"><span class="sm-ico">✦</span>多来点类似<span class="sm-sub">推荐更多 ${escapeHtml(track.artist)}</span></button>
+      <button class="sm-item" data-menu="dislike"><span class="sm-ico">⊘</span>不喜欢这首<span class="sm-sub">90 天内不再推荐</span></button>
+      <button class="sm-item" data-menu="less-artist"><span class="sm-ico">－</span>少推荐这个歌手<span class="sm-sub">90 天内减少 ${escapeHtml(track.artist)}</span></button>
       <button class="sm-item" data-menu="info"><span class="sm-ico">ⓘ</span>来源与音质<span class="sm-sub">${escapeHtml(sourceName(track.source))} · ${escapeHtml(quality)}</span></button>
       <button class="sm-item sm-cancel" data-menu="cancel">取消</button>
     </div>`;
@@ -82,6 +86,18 @@ export function openTrackMenu(track) {
         toast(now ? '已收藏' : '已取消收藏', now ? 'success' : 'info');
       } else if (act === 'playlist') openAddToPlaylist(track);
       else if (act === 'similar') openSimilarTracks(track);
+      else if (act === 'dislike' || act === 'less-artist' || act === 'more-like') {
+        const type = act === 'dislike' ? 'dislike-track' : act;
+        const ev = recordFeedback({ type, track });
+        buzz(10);
+        const label = act === 'dislike' ? `已减少推荐「${track.title}」`
+          : act === 'less-artist' ? `已减少推荐 ${track.artist}` : `会多推荐 ${track.artist}`;
+        toast(label, 'info', {
+          actionLabel: '撤销', duration: 6000,
+          onAction: () => { undoFeedback(ev); toast('已撤销', 'success'); },
+        });
+        window.dispatchEvent(new CustomEvent('sonic:feedback'));
+      }
       else if (act === 'info') {
         const alt = track.altSources?.length
           ? ` · 另有 ${track.altSources.join('/')}` : '';
@@ -110,7 +126,7 @@ export async function openSimilarTracks(seed) {
     </div>`);
   let result;
   try {
-    result = await buildSimilarTracks(seed, { searchFn: searchAll });
+    result = await buildSimilarTracks(seed, { searchFn: searchAll, feedback: loadFeedback() });
   } catch {
     result = { status: 'error', tracks: [] };
   }

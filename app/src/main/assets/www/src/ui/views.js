@@ -12,6 +12,7 @@ import { QUALITY_TIERS, normalizeTier, tierLabel } from '../core/quality.js';
 import { sourceName } from '../sources/index.js';
 import { statsQuery, formatListenMs } from '../core/stats.js';
 import { loadHealth, summarizeHealth } from '../core/source-health.js';
+import { loadDiagnostics } from '../core/playback-diagnostics.js';
 import { DAILY_REC_LABEL, HOT_REC_LABEL } from '../core/recommendation.js';
 
 function qqNativeStatus() {
@@ -426,7 +427,15 @@ function healthSection() {
         : `成功率 ${sum.rate}%（${sum.ok}/${sum.total}）· 平均 ${sum.avgMs}ms${sum.lastOkAt ? ` · 最近成功 ${new Date(sum.lastOkAt).toLocaleString('zh-CN')}` : ''}${sum.down ? ' · 疑似异常' : ''}${sum.lastError ? ` · 最近失败：${sum.lastError}` : ''}`);
     return `<div class="source-row"><span class="sr-main"><span class="sr-name">${escapeHtml(src.name)}</span><span class="sr-status">${escapeHtml(sub)}</span></span></div>`;
   }).join('');
-  return `<section class="card"><h3>音源健康</h3><p class="muted">搜索/取链/播放的本地统计，自动换源搜索单独计数；不进备份、不上传。</p><div class="source-list">${rows}</div></section>`;
+  const diags = loadDiagnostics().slice(-5).reverse();
+  const diagRows = diags.length ? diags.map((d) => `
+    <div class="source-row"><span class="sr-main">
+      <span class="sr-name">${escapeHtml(d.title || '未知曲目')} · ${escapeHtml(d.reason)}</span>
+      <span class="sr-status">${escapeHtml(new Date(d.at).toLocaleString('zh-CN'))} · ${escapeHtml(d.source)} · ${escapeHtml(d.code)} · ${escapeHtml(d.action)}</span>
+    </span></div>`).join('')
+    : '<p class="muted">暂无播放故障记录</p>';
+  return `<section class="card"><h3>音源健康</h3><p class="muted">搜索/取链/播放的本地统计，自动换源搜索单独计数；不进备份、不上传。</p><div class="source-list">${rows}</div>
+    <h3>最近播放故障</h3><div class="source-list">${diagRows}</div></section>`;
 }
 
 function platformSection() {

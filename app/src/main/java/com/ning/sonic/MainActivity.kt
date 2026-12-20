@@ -386,9 +386,17 @@ class MainActivity : Activity() {
                     "cause=${error.cause?.javaClass?.simpleName} " +
                     "causeMsg=${error.cause?.message?.take(160)}"
             )
+            // 0.30 结构化错误：code/causeClass 独立字段传 JS，causeMsg 只进原生日志不落盘
+            val jsCode = when {
+                error.errorCodeName.contains("NETWORK") || error.errorCodeName.contains("IO_") -> "MEDIA_NETWORK"
+                error.errorCodeName.contains("DECOD") || error.errorCodeName.contains("PARSING") -> "MEDIA_DECODE"
+                error.errorCodeName.contains("UNSUPPORTED") || error.errorCodeName.contains("FORMAT") -> "MEDIA_UNSUPPORTED"
+                else -> "MEDIA_ERROR"
+            }
             sendEvent(
                 "error", 0, 0,
-                "播放失败（${error.errorCodeName}）"
+                "播放失败（${error.errorCodeName}）",
+                jsCode, error.errorCodeName, error.cause?.javaClass?.simpleName ?: ""
             )
         }
     }
@@ -443,7 +451,10 @@ class MainActivity : Activity() {
             .put("profileKey", r.key).put("identityUnstable", r.unstable)
     }
 
-    private fun sendEvent(type: String, positionMs: Long, durationMs: Long, message: String? = null) {
+    private fun sendEvent(
+        type: String, positionMs: Long, durationMs: Long, message: String? = null,
+        code: String? = null, nativeCode: String? = null, causeClass: String? = null
+    ) {
         if (positionMs > 0) cachedPositionMs = positionMs
         if (durationMs > 0) cachedDurationMs = durationMs
         val json = JSONObject().apply {
@@ -457,6 +468,9 @@ class MainActivity : Activity() {
             put("position", if (positionMs > 0) positionMs / 1000.0 else 0.0)
             put("duration", if (durationMs > 0) durationMs / 1000.0 else 0.0)
             if (message != null) put("message", message)
+            if (code != null) put("code", code)
+            if (nativeCode != null) put("nativeCode", nativeCode)
+            if (causeClass != null) put("causeClass", causeClass)
         }
         val script = "window.__sonicNativeEvent && window.__sonicNativeEvent($json)"
         runOnUiThread { webView.evaluateJavascript(script, null) }
