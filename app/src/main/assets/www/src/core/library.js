@@ -1,6 +1,7 @@
 import { emit } from './bus.js';
 import { state, savePlaylists, saveFavorites, saveHistory } from './state.js';
 import { uid, toPersistedTrack, trackKey, AppError } from './utils.js';
+import { whitelistPlaylistTrack } from './playlist-exchange.js';
 
 const HISTORY_LIMIT = 200;
 
@@ -42,7 +43,11 @@ export function renamePlaylist(id, name) {
   if (!pl) throw new AppError('NOT_FOUND', '歌单不存在');
   const trimmed = String(name ?? '').trim();
   if (!trimmed) throw new AppError('INVALID_INPUT', '歌单名称不能为空');
-  pl.name = trimmed.slice(0, 40);
+  if (trimmed.length > 40) throw new AppError('INVALID_INPUT', '歌单名称最多 40 个字符');
+  if (state.playlists.some((x) => x.id !== id && x.name === trimmed)) {
+    throw new AppError('DUPLICATE_NAME', `已存在名为「${trimmed}」的歌单`);
+  }
+  pl.name = trimmed;
   touch(pl);
   persist(savePlaylists);
   emit('library');
@@ -61,7 +66,7 @@ export function addTrackToPlaylist(playlistId, track) {
   const pl = getPlaylist(playlistId);
   if (!pl) throw new AppError('NOT_FOUND', '歌单不存在');
   if (pl.tracks.some((t) => t.id === track.id)) return 'exists';
-  pl.tracks.push(toPersistedTrack(track));
+  pl.tracks.push(whitelistPlaylistTrack(track));
   touch(pl);
   persist(savePlaylists);
   emit('library');
@@ -168,4 +173,80 @@ export function clearHistory() {
   persist(saveHistory);
   emit('history');
   emit('library');
+}
+
+/* ---------------- 0.27 批量 / 队列存歌单 / 导入 ---------------- */
+
+/** 批量加入（去重），返回 {added, skipped}。 */
+export function addTracksToPlaylist(playlistId, tracks) {
+  const pl = getPlaylist(playlistId);
+  if (!pl) throw new AppError('NOT_FOUND', '歌单不存在');
+  const seen = new Set(pl.tracks.map((t) => t.id));
+  let added = 0; let skipped = 0;
+  for (const t of tracks || []) {
+    const clean = whitelistPlaylistTrack(t);
+    if (!clean || seen.has(clean.id)) { skipped += 1; continue; }
+    seen.add(clean.id); pl.tracks.push(clean); added += 1;
+  }
+  if (added) { touch(pl); persist(savePlaylists); emit('library'); }
+  return { added, skipped };
+}
+
+export function removeTracksFromPlaylist(playlistId, trackIds) {
+  const pl = getPlaylist(playlistId);
+  if (!pl) return 0;
+  const ids = new Set(trackIds || []);
+  const before = pl.tracks.length;
+  pl.tracks = pl.tracks.filter((t) => !ids.has(t.id));
+  const removed = before - pl.tracks.length;
+  if (removed) { touch(pl); persist(savePlaylists); emit('library'); }
+  return removed;
+}
+
+/** 批量移动：内存改完两歌单后单次 persist（天然原子）。 */
+export function moveTracksBetweenPlaylists(fromId, toId, trackIds) {
+  const from = getPlaylist(fromId); const to = getPlaylist(toId);
+  if (!from || !to || from === to) throw new AppError('NOT_FOUND', '歌单不存在');
+  const ids = new Set(trackIds || []);
+  const moving = from.tracks.filter((t) => ids.has(t.id));
+  from.tracks = from.tracks.filter((t) => !ids.has(t.id));
+  const seen = new Set(to.tracks.map((t) => t.id));
+  let added = 0;
+  for (const t of moving) if (!seen.has(t.id)) { to.tracks.push(t); added += 1; }
+  touch(from); touch(to); persist(savePlaylists); emit('library');
+  return { moved: moving.length, added };
+}
+
+/** 按字段排序（title/artist），稳定排序后单次 persist。 */
+export function sortPlaylist(playlistId, by = 'title') {
+  const pl = getPlaylist(playlistId);
+  if (!pl) return false;
+  const key = by === 'artist' ? 'artist' : 'title';
+  pl.tracks = pl.tracks.map((t, i) => [t, i])
+    .sort((a, b) => String(a[0][key] || '').localeCompare(String(b[0][key] || ''), 'zh') || a[1] - b[1])
+    .map(([t]) => t);
+  touch(pl); persist(savePlaylists); emit('library');
+  return true;
+}
+
+function uniquePlaylistName(name) {
+  const base = String(name || '导入歌单').trim().slice(0, 40) || '导入歌单';
+  if (!state.playlists.some((p) => p.name === base)) return base;
+  for (let i = 2; i < 100; i += 1) {
+    const cand = `${base.slice(0, 36)} (${i})`;
+    if (!state.playlists.some((p) => p.name === cand)) return cand;
+  }
+  return base;
+}
+
+/** 队列快照存为新歌单（不改播放状态）；重名自动加后缀。 */
+export function saveQueueAsPlaylist(name, tracks) {
+  const pl = createPlaylist(uniquePlaylistName(name));
+  const res = addTracksToPlaylist(pl.id, tracks);
+  return { playlist: pl, ...res };
+}
+
+/** 导入歌单为新歌单（重名自动加后缀）。 */
+export function importPlaylist(name, tracks) {
+  return saveQueueAsPlaylist(name, tracks);
 }

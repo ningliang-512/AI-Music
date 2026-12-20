@@ -4,9 +4,17 @@
  * { version, date, added?: [], improved?: [], fixed?: [] }，每条一句话人话要点。
  * APP_VERSION 须与 app/build.gradle.kts 的 versionName 同步。
  */
-export const APP_VERSION = '0.26.0';
+export const APP_VERSION = '0.27.0';
 
 export const CHANGELOG = [
+  {
+    version: '0.27.0',
+    date: '2026-12-20',
+    added: [
+      '可靠性类：音源健康（账号与音源页看成功率/耗时/最近失败）、歌单 JSON/TXT 导入导出、队列抽屉存为歌单、歌单批量删除/移动/排序',
+    ],
+    fixed: ['歌单保存不再写入临时播放地址；歌单重命名也会查重名'],
+  },
   {
     version: '0.26.0',
     date: '2026-12-20',

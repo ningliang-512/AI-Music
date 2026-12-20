@@ -2,10 +2,10 @@ import { on } from '../core/bus.js';
 import {
   player, next, prev, playNext, enqueue, playQueueAt, moveInQueue, removeFromQueue,
 } from '../core/player.js';
-import { isFavorite, toggleFavorite } from '../core/library.js';
+import { isFavorite, toggleFavorite, saveQueueAsPlaylist } from '../core/library.js';
 import { escapeHtml, formatTime } from '../core/utils.js';
 import { coverHtml, badgeHtml, eqHtml } from './render.js';
-import { toast, openAddToPlaylist } from './modals.js';
+import { toast, openAddToPlaylist, promptDialog } from './modals.js';
 import { sourceName } from '../sources/index.js';
 import { openSheet, closeSheet } from './playerbar.js';
 import { buzz } from '../core/haptics.js';
@@ -145,6 +145,7 @@ export function openQueue() {
         <span class="q-head-title">播放队列</span>
         <span class="q-count"></span>
         <span class="q-head-hint">拖 ≡ 排序 · 左滑移除</span>
+        <button class="q-save btn sm ghost">存为歌单</button>
         <button class="q-close" aria-label="关闭队列">✕</button>
       </div>
       <div class="q-list"></div>
@@ -155,6 +156,15 @@ export function openQueue() {
   requestAnimationFrame(() => root.classList.add('show'));
   root.querySelector('.sheet-menu-scrim').addEventListener('click', closeQueue);
   root.querySelector('.q-close').addEventListener('click', closeQueue);
+  root.querySelector('.q-save').addEventListener('click', async () => {
+    if (!player.queue.length) { toast('队列是空的', 'info'); return; }
+    const name = await promptDialog({ title: '队列存为歌单', label: '歌单名称', value: '播放队列', confirmText: '保存' });
+    if (!name) return;
+    try {
+      const { playlist, added, skipped } = saveQueueAsPlaylist(name, [...player.queue]);
+      toast(`已存为「${playlist.name}」${added} 首${skipped ? `，跳过重复 ${skipped}` : ''}`, 'success');
+    } catch (err) { toast(err.message || '保存失败', 'error'); }
+  });
   bindQueueGestures(root.querySelector('.q-list'));
 }
 

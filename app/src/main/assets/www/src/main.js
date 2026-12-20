@@ -11,8 +11,10 @@ import {
 import {
   toggleFavorite, createPlaylist, renamePlaylist, deletePlaylist,
   removeTrackFromPlaylist, clearHistory, removeHistory, restoreHistory,
+  removeTracksFromPlaylist, moveTracksBetweenPlaylists, sortPlaylist, importPlaylist,
 } from './core/library.js';
 import { statsDeleteTrack, statsDeleteAll, statsRestore } from './core/stats.js';
+import { buildPlaylistExport, parsePlaylistImport } from './core/playlist-exchange.js';
 import {
   discoverView, searchView, localView, favoritesView, historyView, statsView,
   libraryView, playlistView, settingsView, playlistNavHtml,
@@ -551,7 +553,9 @@ async function handleAction(act, el) {
       return;
     case 'play-playlist': {
       const pl = state.playlists.find((p) => p.id === el.dataset.id);
-      if (pl?.tracks.length) playTracks(pl.tracks, 0);
+      const playable = (pl?.tracks || []).filter((t) => !t.pending);
+      if (playable.length) playTracks(playable, 0);
+      else if (pl?.tracks.length) toast('歌单曲目均为待匹配，暂不能播放', 'info');
       return;
     }
     case 'open-stats':
@@ -617,6 +621,70 @@ async function handleAction(act, el) {
       if (ok) toast('已从歌单移除', 'info');
       return;
     }
+    case 'playlist-export': {
+      const pl = state.playlists.find((p) => p.id === el.dataset.id);
+      if (!pl) return;
+      const text = JSON.stringify(buildPlaylistExport(pl, { appVersion: APP_VERSION }), null, 2);
+      const name = `sonic-playlist-${pl.name}.json`;
+      if (window.SonicNative?.backupExportFile) {
+        if (!window.SonicNative.backupExportFile(text, name)) toast('歌单过大，无法导出', 'error');
+      } else {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+        a.download = name; a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+        toast('歌单已导出', 'success');
+      }
+      return;
+    }
+    case 'playlist-import':
+      pendingImportKind = 'playlist';
+      if (window.SonicNative?.backupImportFile) window.SonicNative.backupImportFile();
+      else document.getElementById('playlistFileInput')?.click();
+      return;
+    case 'playlist-batch': {
+      const id = el.dataset.id;
+      state.playlistBatch = state.playlistBatch?.id === id ? null : { id, selected: new Set() };
+      render();
+      return;
+    }
+    case 'playlist-batch-toggle': {
+      const b = state.playlistBatch;
+      if (!b) return;
+      if (b.selected.has(el.dataset.id)) b.selected.delete(el.dataset.id);
+      else b.selected.add(el.dataset.id);
+      render();
+      return;
+    }
+    case 'playlist-batch-delete': {
+      const b = state.playlistBatch;
+      if (!b?.selected.size) return;
+      if (!await confirmDialog({ title: '批量删除', message: `从歌单移除已选 ${b.selected.size} 首？`, confirmText: '删除', danger: true })) return;
+      const n = removeTracksFromPlaylist(el.dataset.id, [...b.selected]);
+      state.playlistBatch = null;
+      toast(`已移除 ${n} 首`, 'success');
+      render();
+      return;
+    }
+    case 'playlist-batch-move': {
+      const b = state.playlistBatch;
+      if (!b?.selected.size) return;
+      const targets = state.playlists.filter((p) => p.id !== el.dataset.id);
+      if (!targets.length) { toast('没有其他歌单可移动', 'info'); return; }
+      const name = await promptDialog({ title: '移动到歌单', label: `输入目标歌单名（${targets.map((p) => p.name).join(' / ')}）`, confirmText: '移动' });
+      const target = targets.find((p) => p.name === String(name || '').trim());
+      if (!target) { if (name) toast('没找到这个歌单', 'error'); return; }
+      const res = moveTracksBetweenPlaylists(el.dataset.id, target.id, [...b.selected]);
+      state.playlistBatch = null;
+      toast(`已移动 ${res.moved} 首到「${target.name}」`, 'success');
+      render();
+      return;
+    }
+    case 'playlist-sort':
+      sortPlaylist(el.dataset.id, el.dataset.by);
+      toast(el.dataset.by === 'artist' ? '已按歌手排序' : '已按歌名排序', 'success');
+      render();
+      return;
     case 'backup-export':
       exportBackup(false);
       return;
@@ -729,8 +797,18 @@ function exportBackup(includeScripts) {
 }
 
 window.__sonicBackupResult = (res) => toast(res?.message || '导出完成', res?.ok ? 'success' : 'info');
+let pendingImportKind = 'backup';
+function handlePlaylistImportText(text) {
+  try {
+    const parsed = parsePlaylistImport(text);
+    const { playlist, added } = importPlaylist(parsed.name, parsed.tracks);
+    toast(`已导入「${playlist.name}」${added} 首${parsed.pendingCount ? `，${parsed.pendingCount} 首待匹配` : ''}`, 'success');
+    render();
+  } catch (err) { toast(err.message || '导入失败', 'error'); }
+}
 window.__sonicBackupImported = (res) => {
-  if (!res?.ok) { toast(res?.message || '导入取消', 'info'); return; }
+  if (!res?.ok) { toast(res?.message || '导入取消', 'info'); pendingImportKind = 'backup'; return; }
+  if (pendingImportKind === 'playlist') { pendingImportKind = 'backup'; handlePlaylistImportText(res.text); return; }
   handleBackupImportText(res.text);
 };
 
@@ -923,6 +1001,12 @@ function bindEvents() {
       } catch (err) {
         toast(err.message || '导入失败', 'error');
       }
+      return;
+    }
+    if (e.target.id === 'playlistFileInput') {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (file) handlePlaylistImportText(await file.text());
       return;
     }
     if (e.target.id === 'backupFileInput') {

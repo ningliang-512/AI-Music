@@ -8,6 +8,7 @@ import { state, updateSettings } from './state.js';
 import { normalizeTier, effectiveCap, maxDowngradeRetries } from './quality.js';
 import { addHistory, replaceHistory } from './library.js';
 import { createPlaySession, statsBegin, statsUpdateTrack } from './stats.js';
+import { recordHealth } from './source-health.js';
 import {
   normalizeSpeed, extrapolatePosition, sleepStopsAtTrackEnd,
 } from './daily.js';
@@ -290,6 +291,7 @@ function recordPlaying(track) {
   if (!track) return;
   const r = playSession.begin(track);
   if (r.action === 'begin') {
+    recordHealth({ source: track.source, stage: 'play', ok: true });
     statsBegin(track);
     if (recordedTrackId !== track.id) {
       recordedTrackId = track.id;

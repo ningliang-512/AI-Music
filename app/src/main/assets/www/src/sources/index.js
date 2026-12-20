@@ -7,6 +7,7 @@ import { jamendoSource } from './jamendo.js';
 import { platformSources } from './platform/config.js';
 import { AppError, dedupeKey, isAbortError, trackKey } from '../core/utils.js';
 import { rankTracks } from './rank.js';
+import { recordHealth } from '../core/source-health.js';
 
 /** 音源注册表：新增音源只需在此登记 */
 export const sourceList = [
@@ -28,10 +29,20 @@ export function sourceName(id) {
   return getSource(id)?.name ?? id;
 }
 
-export function resolveUrl(track, opts = {}) {
+export async function resolveUrl(track, opts = {}) {
   const src = getSource(track.source);
   if (!src) throw new AppError('SOURCE_UNKNOWN', `未知音源：${track.source}`);
-  return src.resolveUrl(track, opts);
+  const t0 = Date.now();
+  try {
+    const url = await src.resolveUrl(track, opts);
+    recordHealth({ source: src.id, stage: 'resolve', ok: true, ms: Date.now() - t0 });
+    return url;
+  } catch (err) {
+    if (!isAbortError(err)) {
+      recordHealth({ source: src.id, stage: 'resolve', ok: false, ms: Date.now() - t0, error: err?.message });
+    }
+    throw err;
+  }
 }
 
 export function dedupe(tracks) {
@@ -77,6 +88,7 @@ export async function searchAll(query, { sourceIds, limit = 20, signal, onPartia
   };
 
   await Promise.all(targets.map(async (src) => {
+    const t0 = Date.now();
     try {
       if (src.requiresAuth && !src.isReady()) {
         throw new AppError('SOURCE_NOT_CONFIGURED', src.hint || '音源未就绪');
@@ -89,9 +101,11 @@ export async function searchAll(query, { sourceIds, limit = 20, signal, onPartia
           src.id.startsWith('plugin:') ? 18000 : 10000,
         )),
       ]);
+      recordHealth({ source: src.id, stage: 'search', ok: true, ms: Date.now() - t0 });
       buckets.push({ src, tracks });
     } catch (err) {
       if (!isAbortError(err) && err?.code !== 'SOURCE_NOT_CONFIGURED') {
+        recordHealth({ source: src.id, stage: 'search', ok: false, ms: Date.now() - t0, error: err?.message });
         errors.push({
           source: src.id,
           code: err?.code || 'SOURCE_UNKNOWN_ERROR',
@@ -225,6 +239,7 @@ export async function findFallbackTracks(track, excludeSourceIds = new Set()) {
     }
   }
   await Promise.all(targets.filter((src) => !src.noSearch).map(async (src) => {
+    const t0 = Date.now();
     try {
       const tracks = await Promise.race([
         src.search(query, { limit: 10 }),
@@ -239,9 +254,11 @@ export async function findFallbackTracks(track, excludeSourceIds = new Set()) {
         const score = fallbackMatchScore(track, cand);
         if (score >= 0 && (!best || score > best.score)) best = { track: cand, score };
       }
+      recordHealth({ source: src.id, stage: 'search', origin: 'fallback', ok: true, ms: Date.now() - t0 });
       if (best) found.push({ ...best, src, priority: FALLBACK_PRIORITY(src) });
       else notes.push({ source: src.id, message: '无同名同歌手完整版' });
     } catch (err) {
+      recordHealth({ source: src.id, stage: 'search', origin: 'fallback', ok: false, ms: Date.now() - t0, error: err?.message });
       notes.push({ source: src.id, message: err?.message || '搜索失败' });
     }
   }));

@@ -11,6 +11,7 @@ import { APP_VERSION, CHANGELOG } from './changelog.js';
 import { QUALITY_TIERS, normalizeTier, tierLabel } from '../core/quality.js';
 import { sourceName } from '../sources/index.js';
 import { statsQuery, formatListenMs } from '../core/stats.js';
+import { loadHealth, summarizeHealth } from '../core/source-health.js';
 
 function qqNativeStatus() {
   try { return JSON.parse(window.SonicNative.qqStatus()); }
@@ -334,7 +335,7 @@ export function statsView() {
 export function libraryView() {
   return {
     html: `
-      ${pageHeader('我的歌单', `${state.playlists.length} 个歌单`, '<button class="btn" data-act="create-playlist">新建歌单</button>')}
+      ${pageHeader('我的歌单', `${state.playlists.length} 个歌单`, '<button class="btn sm ghost" data-act="playlist-import">导入歌单</button><button class="btn" data-act="create-playlist">新建歌单</button><input type="file" id="playlistFileInput" accept=".json,.txt,application/json,text/plain" hidden>')}
       ${state.playlists.length
         ? `<div class="pl-grid">${state.playlists.map(playlistCardHtml).join('')}</div>`
         : emptyState('还没有歌单', '把喜欢的歌曲整理成歌单，随时播放',
@@ -349,24 +350,52 @@ export function playlistView(id) {
     return { html: emptyState('歌单不存在', '它可能已被删除', '<button class="btn" data-nav="library">返回歌单</button>'), tracks: [] };
   }
   const tracks = pl.tracks;
+  const playable = tracks.filter((t) => !t.pending);
+  const pendingCount = tracks.length - playable.length;
+  const batch = state.playlistBatch?.id === pl.id ? state.playlistBatch : null;
+  const sel = batch ? batch.selected : new Set();
   const actions = `
-    <button class="btn" data-act="play-playlist" data-id="${escapeHtml(pl.id)}" ${tracks.length ? '' : 'disabled'}>播放全部</button>
+    <button class="btn" data-act="play-playlist" data-id="${escapeHtml(pl.id)}" ${playable.length ? '' : 'disabled'}>播放全部</button>
+    <button class="btn sm ghost" data-act="playlist-export" data-id="${escapeHtml(pl.id)}">导出</button>
+    <button class="btn sm ghost" data-act="playlist-batch" data-id="${escapeHtml(pl.id)}">${batch ? '完成' : '批量'}</button>
     <button class="btn sm ghost" data-act="rename-playlist" data-id="${escapeHtml(pl.id)}">重命名</button>
     <button class="btn sm ghost danger" data-act="delete-playlist" data-id="${escapeHtml(pl.id)}">删除</button>`;
-
+  const batchBar = batch ? `
+    <section class="card"><p class="muted">已选 ${sel.size} 首</p><div class="row-actions">
+      <button class="btn sm ghost danger" data-act="playlist-batch-delete" data-id="${escapeHtml(pl.id)}" ${sel.size ? '' : 'disabled'}>批量删除</button>
+      <button class="btn sm ghost" data-act="playlist-batch-move" data-id="${escapeHtml(pl.id)}" ${sel.size ? '' : 'disabled'}>移动到…</button>
+      <button class="btn sm ghost" data-act="playlist-sort" data-id="${escapeHtml(pl.id)}" data-by="title">按歌名排序</button>
+      <button class="btn sm ghost" data-act="playlist-sort" data-id="${escapeHtml(pl.id)}" data-by="artist">按歌手排序</button>
+    </div></section>` : '';
   return {
     html: `
-      ${pageHeader(pl.name, `${tracks.length} 首曲目 · 创建于 ${new Date(pl.createdAt).toLocaleDateString('zh-CN')}`, actions)}
+      ${pageHeader(pl.name, `${tracks.length} 首曲目${pendingCount ? ` · ${pendingCount} 首待匹配（不参与播放）` : ''} · 创建于 ${new Date(pl.createdAt).toLocaleDateString('zh-CN')}`, actions)}
+      ${batchBar}
       ${tracks.length
         ? trackList(tracks, {
-          asideFor: (t) => `<button class="icon-btn act" data-act="remove-from-playlist" data-id="${escapeHtml(t.id)}" data-pl="${escapeHtml(pl.id)}" title="从歌单移除" aria-label="从歌单移除">${icon('close', 'ico')}</button>`,
+          asideFor: (t) => (batch
+            ? `<button class="icon-btn act" data-act="playlist-batch-toggle" data-id="${escapeHtml(t.id)}" aria-label="选择">${sel.has(t.id) ? '☑' : '☐'}</button>`
+            : `<button class="icon-btn act" data-act="remove-from-playlist" data-id="${escapeHtml(t.id)}" data-pl="${escapeHtml(pl.id)}" title="从歌单移除" aria-label="从歌单移除">${icon('close', 'ico')}</button>`),
         })
         : emptyState('歌单还是空的', '在歌曲的「更多」菜单里选择「添加到歌单」')}`,
-    tracks,
+    tracks: playable,
   };
 }
 
 /* -------------------------------- 设置 -------------------------------- */
+
+function healthSection() {
+  const table = loadHealth();
+  const rows = sourceList.map((src) => {
+    const sum = summarizeHealth(table[src.id]);
+    const sub = src.noSearch
+      ? '仅取链 · 搜索不适用'
+      : (!sum ? '暂无数据'
+        : `成功率 ${sum.rate}%（${sum.ok}/${sum.total}）· 平均 ${sum.avgMs}ms${sum.lastOkAt ? ` · 最近成功 ${new Date(sum.lastOkAt).toLocaleString('zh-CN')}` : ''}${sum.down ? ' · 疑似异常' : ''}${sum.lastError ? ` · 最近失败：${sum.lastError}` : ''}`);
+    return `<div class="source-row"><span class="sr-main"><span class="sr-name">${escapeHtml(src.name)}</span><span class="sr-status">${escapeHtml(sub)}</span></span></div>`;
+  }).join('');
+  return `<section class="card"><h3>音源健康</h3><p class="muted">搜索/取链/播放的本地统计，自动换源搜索单独计数；不进备份、不上传。</p><div class="source-list">${rows}</div></section>`;
+}
 
 function platformSection() {
   const rows = platformSources.map((p) => {
@@ -998,7 +1027,7 @@ function changelogView() {
 export function settingsView(section) {
   switch (section) {
     case 'accounts':
-      return subPage('账号与音源', '音源状态、登录与配置都在这里', `<section class="card"><h3>音源状态</h3>${sourceRows()}</section>${platformSection()}${jamendoSection()}`);
+      return subPage('账号与音源', '音源状态、登录与配置都在这里', `<section class="card"><h3>音源状态</h3>${sourceRows()}</section>${healthSection()}${platformSection()}${jamendoSection()}`);
     case 'playback':
       return subPage('播放', '', playbackSection());
     case 'eq':
