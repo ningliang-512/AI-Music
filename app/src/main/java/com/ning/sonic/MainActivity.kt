@@ -70,6 +70,13 @@ class MainActivity : Activity() {
     // 0.22 备份导出：待写内容（CREATE_DOCUMENT 返回后写入）
     @Volatile private var pendingBackupExport: String? = null
     private val handler = Handler(Looper.getMainLooper())
+    // 0.40 MainActivity 顺手抽：低耦合桥接实现委托（桥面不变）
+    private val localMediaBridge by lazy { LocalMediaBridge(this) }
+    private val updateBridge by lazy { UpdateBridge(this) }
+    private val statsBridge by lazy {
+        StatsBridge(this, { currentOutputDevice() }, { cachedFormatJson },
+            { cachedHasItem }, { cachedPlaying })
+    }
 
     // 供 JS 桥线程同步查询的状态缓存（controller 只能在主线程访问）
     @Volatile private var cachedReady = false
@@ -1203,79 +1210,16 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun bodianStatus(): String = BodianSource.statusJson(this@MainActivity).toString()
 
-        /* -------- 本地曲库（MediaStore）-------- */
-
-        private fun localMediaPermissionName(): String =
-            if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO
-            else Manifest.permission.READ_EXTERNAL_STORAGE
+        /* -------- 本地曲库（实现见 LocalMediaBridge） -------- */
 
         @JavascriptInterface
-        fun localMediaStatus(): String {
-            val granted = checkSelfPermission(localMediaPermissionName()) ==
-                PackageManager.PERMISSION_GRANTED
-            return JSONObject()
-                .put("permission", if (granted) "granted" else "denied")
-                .toString()
-        }
+        fun localMediaStatus(): String = localMediaBridge.status()
 
         @JavascriptInterface
-        fun requestLocalMediaPermission() {
-            runOnUiThread {
-                requestPermissions(
-                    arrayOf(localMediaPermissionName()), REQ_LOCAL_MEDIA
-                )
-            }
-        }
+        fun requestLocalMediaPermission() { localMediaBridge.requestPermission() }
 
-        /** 扫描 MediaStore 音乐：{ok,tracks:[{id,title,artist,album,duration,uri}]} */
         @JavascriptInterface
-        fun localMediaScan(): String {
-            if (checkSelfPermission(localMediaPermissionName()) !=
-                PackageManager.PERMISSION_GRANTED
-            ) {
-                return JSONObject().put("ok", false)
-                    .put("error", "未授予音乐读取权限").toString()
-            }
-            val tracks = org.json.JSONArray()
-            val projection = arrayOf(
-                android.provider.MediaStore.Audio.Media._ID,
-                android.provider.MediaStore.Audio.Media.TITLE,
-                android.provider.MediaStore.Audio.Media.ARTIST,
-                android.provider.MediaStore.Audio.Media.ALBUM,
-                android.provider.MediaStore.Audio.Media.DURATION
-            )
-            contentResolver.query(
-                android.provider.MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
-                projection,
-                "${android.provider.MediaStore.Audio.Media.IS_MUSIC} != 0 AND " +
-                    "${android.provider.MediaStore.Audio.Media.DURATION} > 10000",
-                null,
-                "${android.provider.MediaStore.Audio.Media.TITLE} COLLATE NOCASE ASC"
-            )?.use { cursor ->
-                val idCol = cursor.getColumnIndexOrThrow(projection[0])
-                val titleCol = cursor.getColumnIndexOrThrow(projection[1])
-                val artistCol = cursor.getColumnIndexOrThrow(projection[2])
-                val albumCol = cursor.getColumnIndexOrThrow(projection[3])
-                val durationCol = cursor.getColumnIndexOrThrow(projection[4])
-                while (cursor.moveToNext() && tracks.length() < 3000) {
-                    val id = cursor.getLong(idCol)
-                    tracks.put(
-                        JSONObject()
-                            .put("id", id.toString())
-                            .put("title", cursor.getString(titleCol) ?: "未知曲目")
-                            .put("artist", cursor.getString(artistCol) ?: "")
-                            .put("album", cursor.getString(albumCol) ?: "")
-                            .put("duration", (cursor.getLong(durationCol) / 1000).toInt())
-                            .put(
-                                "uri",
-                                "content://media/external/audio/media/$id"
-                            )
-                    )
-                }
-            }
-            Log.i(TAG, "local media scan: ${tracks.length()} tracks")
-            return JSONObject().put("ok", true).put("tracks", tracks).toString()
-        }
+        fun localMediaScan(): String = localMediaBridge.scan()
 
         /* -------- MusicFree 插件管理（导入扫描/确认/启停/移除） -------- */
 
@@ -1525,114 +1469,51 @@ class MainActivity : Activity() {
             return true
         }
 
-        /* -------- 播放统计（0.23.0） -------- */
-
-        private fun statsStore(): PlayStatsStore = PlayStatsStore(this@MainActivity)
-
-        /** 开始一次逻辑播放：先 flush 旧事件片段，再建新事件并设为当前。 */
-        @JavascriptInterface
-        fun statsBegin(json: String): String = try {
-            PlaybackService.activeService?.flushStatsSegment("begin")
-            val id = statsStore().begin(JSONObject(json))
-            PlayStatsStore.setCurrentEventId(this@MainActivity, id)
-            PlaybackService.activeService?.onStatsEventBegan()
-            JSONObject().put("ok", true).put("id", id).toString()
-        } catch (e: Exception) {
-            JSONObject().put("ok", false).put("error", e.message ?: "statsBegin failed").toString()
-        }
-
-        /** 换源沿用同一事件，只更新来源字段（修双计数 P1-6）。 */
-        @JavascriptInterface
-        fun statsUpdateTrack(json: String): String = try {
-            val id = PlayStatsStore.currentEventId(this@MainActivity)
-            val ok = statsStore().updateTrack(id, JSONObject(json))
-            JSONObject().put("ok", ok).put("id", id).toString()
-        } catch (e: Exception) {
-            JSONObject().put("ok", false).put("error", e.message ?: "statsUpdate failed").toString()
-        }
+        /* -------- 播放统计与诊断（实现见 StatsBridge） -------- */
 
         @JavascriptInterface
-        fun statsQuery(): String = try {
-            PlaybackService.activeService?.flushStatsSegment("query")
-            PlaybackService.activeService?.onStatsEventBegan()
-            statsStore().query().toString()
-        } catch (e: Exception) {
-            JSONObject().put("supported", false).put("error", e.message ?: "statsQuery failed").toString()
-        }
-
-        /** 0.33 听歌报告周期查询：复用 statsQuery 的 flush 路径，不改其返回。 */
-        @JavascriptInterface
-        fun statsReportQuery(startMs: Long, endMs: Long): String = try {
-            PlaybackService.activeService?.flushStatsSegment("report")
-            PlaybackService.activeService?.onStatsEventBegan()
-            statsStore().queryReport(startMs, endMs).toString()
-        } catch (e: Exception) {
-            JSONObject().put("supported", false).put("error", e.message ?: "statsReport failed").toString()
-        }
-
-        /** 历史单删联动：软删除该曲全部事件，返回 id 列表供撤销。 */
-        @JavascriptInterface
-        fun statsDeleteTrack(trackKey: String): String = try {
-            PlaybackService.activeService?.flushStatsSegment("delete")
-            PlaybackService.activeService?.onStatsEventBegan()
-            JSONObject().put("ok", true)
-                .put("ids", statsStore().softDeleteByKey(trackKey)).toString()
-        } catch (e: Exception) {
-            JSONObject().put("ok", false).put("error", e.message ?: "statsDelete failed").toString()
-        }
+        fun statsBegin(json: String): String = statsBridge.statsBegin(json)
 
         @JavascriptInterface
-        fun statsDeleteAll(): String = try {
-            PlaybackService.activeService?.flushStatsSegment("deleteAll")
-            PlaybackService.activeService?.onStatsEventBegan()
-            JSONObject().put("ok", true).put("ids", statsStore().softDeleteAll()).toString()
-        } catch (e: Exception) {
-            JSONObject().put("ok", false).put("error", e.message ?: "statsDeleteAll failed").toString()
-        }
+        fun statsUpdateTrack(json: String): String = statsBridge.statsUpdateTrack(json)
 
         @JavascriptInterface
-        fun statsRestore(idsJson: String): String = try {
-            val n = statsStore().restore(org.json.JSONArray(idsJson))
-            JSONObject().put("ok", true).put("restored", n).toString()
-        } catch (e: Exception) {
-            JSONObject().put("ok", false).put("error", e.message ?: "statsRestore failed").toString()
-        }
-
-        /** 0.16 音频诊断：输出设备/解码器/音频轨格式。蓝牙协商编码无公开 API，不硬读。 */
-        @JavascriptInterface
-        fun audioDiagnostics(): String {
-            return JSONObject()
-                .put("output", currentOutputDevice())
-                .put("decoder", PlaybackService.audioDecoderName)
-                .put(
-                    "format",
-                    if (cachedFormatJson.isEmpty()) JSONObject()
-                    else JSONObject(cachedFormatJson)
-                )
-                .put("eq", eqStateJson())
-                .put("hasItem", cachedHasItem)
-                .put("playing", cachedPlaying)
-                .toString()
-        }
-
-        /** 0.25 应用内检查更新 */
-        @JavascriptInterface
-        fun updateCheck(manual: Boolean) { UpdateManager.check(this@MainActivity, manual) }
+        fun statsQuery(): String = statsBridge.statsQuery()
 
         @JavascriptInterface
-        fun updateDownload() { UpdateManager.download(this@MainActivity) }
+        fun statsReportQuery(startMs: Long, endMs: Long): String =
+            statsBridge.statsReportQuery(startMs, endMs)
 
         @JavascriptInterface
-        fun updateInstall(): String = UpdateManager.install(this@MainActivity)
+        fun statsDeleteTrack(trackKey: String): String = statsBridge.statsDeleteTrack(trackKey)
 
         @JavascriptInterface
-        fun updateSkip(version: String) { UpdateManager.skip(this@MainActivity, version) }
+        fun statsDeleteAll(): String = statsBridge.statsDeleteAll()
 
         @JavascriptInterface
-        fun updateState(): String = UpdateManager.stateJson().toString()
+        fun statsRestore(idsJson: String): String = statsBridge.statsRestore(idsJson)
 
         @JavascriptInterface
-        fun updateOpenRelease() { runOnUiThread { UpdateManager.openRelease(this@MainActivity) } }
+        fun audioDiagnostics(): String = statsBridge.audioDiagnostics()
+
+        /** 0.25 应用内检查更新（实现见 UpdateBridge） */
+        @JavascriptInterface
+        fun updateCheck(manual: Boolean) { updateBridge.check(manual) }
+
+        @JavascriptInterface
+        fun updateDownload() { updateBridge.download() }
+
+        @JavascriptInterface
+        fun updateInstall(): String = updateBridge.install()
+
+        @JavascriptInterface
+        fun updateSkip(version: String) { updateBridge.skip(version) }
+
+        @JavascriptInterface
+        fun updateState(): String = updateBridge.state()
+
+        @JavascriptInterface
+        fun updateOpenRelease() { updateBridge.openRelease() }
 
         @JavascriptInterface
         fun crashLogState(): String = JSONObject()

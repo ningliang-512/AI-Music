@@ -1,4 +1,7 @@
-# Aoi 桥接契约（0.39.0）
+# Aoi 桥接契约（0.40.0）
+
+> 0.40 实现位置：本地曲库 LocalMediaBridge、更新 UpdateBridge、统计诊断 StatsBridge，SonicBridge 仅分发，桥面不变。
+
 
 主 WebView 桥 `window.SonicNative`（MainActivity.SonicBridge）+ 插件沙箱桥 `PluginHost`。
 同步返回值 + 异步事件回调（`__sonicNativeEvent`/`__sonicNativeCommand`/`__sonicUpdateEvent`）。

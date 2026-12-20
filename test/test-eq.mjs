@@ -77,7 +77,8 @@ check('onDestroy 先释放 EQ 再释放播放器',
   svc.indexOf('eqController?.release()') < svc.indexOf('player.release()'));
 check('桥方法齐全', ['eqState', 'eqSetEnabled', 'eqSetBand', 'eqApplyPreset']
   .every((m) => act.includes(`fun ${m}`)));
-check('诊断含 eq 字段', act.includes('.put("eq", eqStateJson())'));
+const statsBridge = readFileSync('app/src/main/java/com/ning/sonic/StatsBridge.kt', 'utf8');
+check('诊断含 eq 字段', statsBridge.includes('.put("eq", PlaybackService.activeEqController'));
 check('EQ 不走 load/不动音量（控制器无 volume/load 调用）',
   !/\.volume\s*=/.test(kt) && !kt.includes('ExoPlayer'));
 check('未声明 MODIFY_AUDIO_SETTINGS（EQ-01 实测非必需）',
