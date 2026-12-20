@@ -29,6 +29,8 @@ const defaultSettings = {
   loudnessEnabled: true, // 0.28 响度均衡开关（原生为准，JS 镜像供备份）
   loudnessStrength: 'standard', // 0.28 轻柔/标准/强力
   localRecommendEnabled: true, // 0.29 本地每日推荐/相似歌曲（关后不发偏好搜索）
+  searchExcludePreview: false, // 0.41 搜索排除试听持久化
+  hintsSeen: {}, // 0.41 一次性提示标记
   platform: defaultPlatform,
 };
 
@@ -41,7 +43,7 @@ export const state = {
   routeParam: null,
   query: '',
   sourceFilter: 'all',
-  searchFilters: { excludePreview: false }, // 0.32 搜索筛选（仅内存，不进备份）
+  searchFilters: { excludePreview: !!savedSettings.searchExcludePreview }, // 0.41 持久化到 settings
   reportPeriod: 'week', // 0.33 听歌报告周期 week/month（仅内存）
   search: { status: 'idle', tracks: [], errors: [], seq: 0 },
   discover: { status: 'idle', tracks: [], errors: [] },

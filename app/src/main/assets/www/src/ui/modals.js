@@ -1,6 +1,7 @@
 import { state } from '../core/state.js';
 import { createPlaylist, addTrackToPlaylist, addTracksToPlaylist } from '../core/library.js';
 import { escapeHtml } from '../core/utils.js';
+import { nextBatchCount, batchMessage } from '../core/ux-prefs.js';
 
 /* -------------------------------- Toast -------------------------------- */
 
@@ -268,4 +269,11 @@ export function openSaveTracksToPlaylist(tracks, defaultName = '每日推荐') {
       });
     },
   });
+}
+
+// 0.41 批量计数 toast：同类操作连续触发合并计数，不刷屏
+let batchState = null;
+export function countToast(key, label, type = 'info') {
+  batchState = nextBatchCount(batchState, key, Date.now());
+  return toast(batchMessage(label, batchState.count), type);
 }

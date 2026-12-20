@@ -15,7 +15,7 @@ export const BACKUP_MAX_BYTES = 10 * 1024 * 1024;
 export const BACKUP_APP = 'sonic';
 
 const SETTINGS_WHITELIST = [
-  'theme', 'volume', 'muted', 'shuffle', 'repeat', 'autoFallback',
+  'theme', 'searchExcludePreview', 'hintsSeen', 'volume', 'muted', 'shuffle', 'repeat', 'autoFallback',
   'qualityTier', 'playbackSpeed', 'lyricFontIndex', 'lyricOffsetMs',
   'lyricBilingual', 'lyricOffsets', 'loudnessEnabled', 'loudnessStrength',
   'localRecommendEnabled', 'jamendoEnabled', 'archiveEnabled',

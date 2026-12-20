@@ -1,3 +1,4 @@
+import { shouldShowHint, markHintSeen } from './core/ux-prefs.js';
 import { on, debounce } from './core/bus.js';
 import { state, patch, updateSettings, updatePlatform, savePlaylists, saveFavorites, saveHistory, saveSettings } from './core/state.js';
 import { buildBackup, assertNoSensitive, parseBackup, backupSummary, mergeBackupData } from './core/backup.js';
@@ -30,7 +31,7 @@ import { initPlayerbar, isSheetOpen, closeSheet, openSleepModal } from './ui/pla
 import { initGestures, bindHistorySwipe, isTrackMenuOpen, closeTrackMenu, isQueueOpen, closeQueue } from './ui/gestures.js';
 import { buzz } from './core/haptics.js';
 import { initTheme, applyTheme } from './ui/theme.js';
-import { toast, promptDialog, confirmDialog, openAddToPlaylist, openSaveTracksToPlaylist, isModalOpen, closeModal, openModal } from './ui/modals.js';
+import { toast, countToast, promptDialog, confirmDialog, openAddToPlaylist, openSaveTracksToPlaylist, isModalOpen, closeModal, openModal } from './ui/modals.js';
 import { parseShareLink, openOutchainDialog } from './ui/outchain.js';
 import {
   importFromUrl, importConfig, registerCustomSources, removeCustomSource,
@@ -158,6 +159,7 @@ function cacheTracks(list) {
 }
 
 function render() {
+  maybeLongpressHint();
   const { html, tracks } = buildView();
   listContext = tracks || [];
   cacheTracks(listContext);
@@ -343,7 +345,7 @@ async function handleAction(act, el) {
       if (!track) return;
       const now = toggleFavorite(track);
       buzz(12);
-      toast(now ? '已收藏' : '已取消收藏', now ? 'success' : 'info');
+      countToast(now ? 'fav' : 'unfav', now ? '已收藏' : '已取消收藏', now ? 'success' : 'info');
       return;
     }
     case 'add': {
@@ -357,12 +359,15 @@ async function handleAction(act, el) {
       return;
     }
     case 'filter-preview': {
-      patch({ searchFilters: { ...state.searchFilters, excludePreview: !state.searchFilters?.excludePreview } });
+      const nextExclude = !state.searchFilters?.excludePreview;
+      patch({ searchFilters: { ...state.searchFilters, excludePreview: nextExclude } });
+      updateSettings({ searchExcludePreview: nextExclude });
       render();
       return;
     }
     case 'filter-clear': {
       patch({ sourceFilter: 'all', searchFilters: { excludePreview: false } });
+      updateSettings({ searchExcludePreview: false });
       render();
       return;
     }
@@ -1465,3 +1470,14 @@ init();
 
 // 0.13：删除 sw.js 注册——仓库内并无 sw.js 文件，Web/PWA 下注册必然失败只留控制台警告；
 // 安卓壳内本就跳过注册。真要做 PWA 离线时再连同缓存策略一起补，不留半截。
+
+// 0.41 长按菜单一次性提示：首次进入带歌曲列表的页面提示一次
+let hintChecked = false;
+function maybeLongpressHint() {
+  if (hintChecked) return;
+  if (!document.querySelector('.track-list .track, .track-row, [data-act="fav"]')) return;
+  hintChecked = true;
+  if (!shouldShowHint(state.settings, 'longpress')) return;
+  updateSettings({ hintsSeen: markHintSeen(state.settings, 'longpress') });
+  setTimeout(() => toast('长按歌曲可调教推荐', 'info', { duration: 3500 }), 600);
+}

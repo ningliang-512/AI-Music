@@ -4,9 +4,14 @@
  * { version, date, added?: [], improved?: [], fixed?: [] }，每条一句话人话要点。
  * APP_VERSION 须与 app/build.gradle.kts 的 versionName 同步。
  */
-export const APP_VERSION = '0.40.0';
+export const APP_VERSION = '0.41.0';
 
 export const CHANGELOG = [
+  {
+    version: '0.41.0',
+    date: '2026-12-20',
+    improved: ['UX 包：深浅色新增跟随系统档；搜索「排除已标记试听」记住选择；连续收藏合并计数提示；首次长按菜单提示一次；PWA 主题色与应用内对齐'],
+  },
   {
     version: '0.40.0',
     date: '2026-12-20',

@@ -11,7 +11,8 @@
     // 首屏前恢复深浅色选择（默认浅色），避免闪屏；与 ui/theme.js 同源
     try {
       var saved = JSON.parse(localStorage.getItem('sonic.v1.settings') || '{}');
-      if (saved && saved.data && saved.data.theme === 'dark') {
+      var mode = saved && saved.data && saved.data.theme;
+      if (mode === 'dark' || (mode === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
         document.documentElement.dataset.theme = 'dark';
         document.querySelector('meta[name="theme-color"]').setAttribute('content', '#0b0d0e');
       }

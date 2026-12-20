@@ -5,7 +5,7 @@ import {
 import { isFavorite, toggleFavorite, saveQueueAsPlaylist } from '../core/library.js';
 import { escapeHtml, formatTime } from '../core/utils.js';
 import { coverHtml, badgeHtml, eqHtml } from './render.js';
-import { toast, openAddToPlaylist, promptDialog, openModal } from './modals.js';
+import { toast, countToast, openAddToPlaylist, promptDialog, openModal } from './modals.js';
 import { sourceName, searchAll } from '../sources/index.js';
 import { buildSimilarTracks, SIMILAR_LABEL } from '../core/recommendation.js';
 import { recordFeedback, undoFeedback, loadFeedback } from '../core/recommendation-feedback.js';
@@ -83,7 +83,7 @@ export function openTrackMenu(track) {
       else if (act === 'fav') {
         const now = toggleFavorite(track);
         buzz(12);
-        toast(now ? '已收藏' : '已取消收藏', now ? 'success' : 'info');
+        countToast(now ? 'fav' : 'unfav', now ? '已收藏' : '已取消收藏', now ? 'success' : 'info');
       } else if (act === 'playlist') openAddToPlaylist(track);
       else if (act === 'similar') openSimilarTracks(track);
       else if (act === 'dislike' || act === 'less-artist' || act === 'more-like') {

@@ -692,17 +692,18 @@ function customSourceSection() {
 }
 
 function appearanceSection() {
-  const theme = state.settings.theme === 'dark' ? 'dark' : 'light';
+  const theme = ['dark','system'].includes(state.settings.theme) ? state.settings.theme : 'light';
   return `
     <section class="card">
       <div class="theme-row">
         <div class="tr-main">
           <h3>深浅色</h3>
-          <p class="muted">手动切换，选择会保存在本机；顶栏按钮也可快速切换。</p>
+          <p class="muted">选择保存在本机；跟随系统时随系统深色模式自动切换，顶栏按钮可快速切手动。</p>
         </div>
         <div class="seg" role="group" aria-label="深浅色">
           <button type="button" class="${theme === 'light' ? 'on' : ''}" data-act="set-theme" data-theme="light">浅色</button>
           <button type="button" class="${theme === 'dark' ? 'on' : ''}" data-act="set-theme" data-theme="dark">深色</button>
+          <button type="button" class="${theme === 'system' ? 'on' : ''}" data-act="set-theme" data-theme="system">跟随系统</button>
         </div>
       </div>
     </section>`;

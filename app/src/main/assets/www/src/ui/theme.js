@@ -1,44 +1,51 @@
 import { state, updateSettings } from '../core/state.js';
+import { normalizeThemeMode, resolveTheme } from '../core/ux-prefs.js';
 
 /**
- * 深浅色手动切换（方案 A）：默认浅色，选择持久化到 settings.theme。
- * index.html 头部有内联脚本在 CSS 生效前先设 data-theme，避免闪屏；
- * 本模块负责运行时切换、顶栏按钮图标与原生状态栏同步。
+ * 深浅色三档（0.41）：浅色 / 深色 / 跟随系统，默认保持原手动选择。
+ * settings.theme 存模式（light/dark/system），data-theme 存解析结果；
+ * index.html 头部内联脚本同源判定，避免闪屏；system 时监听系统切换。
  */
+const media = () => window.matchMedia?.('(prefers-color-scheme: dark)');
 
 export function currentTheme() {
   return document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
 }
+export function themeMode() {
+  return normalizeThemeMode(state.settings.theme);
+}
 
-export function applyTheme(theme, { persist = true } = {}) {
-  const next = theme === 'dark' ? 'dark' : 'light';
+export function applyTheme(mode, { persist = true } = {}) {
+  const m = normalizeThemeMode(mode);
+  const next = resolveTheme(m, !!media()?.matches);
   document.documentElement.dataset.theme = next;
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.setAttribute('content', next === 'dark' ? '#0b0d0e' : '#f6f6f4');
   const btn = document.getElementById('themeBtn');
   if (btn) {
     btn.innerHTML = next === 'dark' ? SUN_ICON : MOON_ICON;
-    btn.title = next === 'dark' ? '切换到浅色' : '切换到深色';
+    btn.title = m === 'system' ? '跟随系统（点按切手动）' : (next === 'dark' ? '切换到浅色' : '切换到深色');
     btn.setAttribute('aria-label', btn.title);
   }
   document.querySelectorAll('[data-act="set-theme"]').forEach((el) => {
-    el.classList.toggle('on', el.dataset.theme === next);
+    el.classList.toggle('on', el.dataset.theme === m);
   });
   try { window.SonicNative?.setTheme?.(next === 'dark'); } catch { /* Web 版无桥 */ }
-  if (persist && state.settings.theme !== next) {
-    updateSettings({ theme: next });
-  }
+  if (persist && state.settings.theme !== m) updateSettings({ theme: m });
   return next;
 }
 
 export function toggleTheme() {
+  // 顶栏快速切换切到手动档（与当前解析结果相反）
   return applyTheme(currentTheme() === 'dark' ? 'light' : 'dark');
 }
 
 export function initTheme() {
-  const saved = state.settings.theme === 'dark' ? 'dark' : 'light';
-  applyTheme(saved, { persist: false });
+  applyTheme(themeMode(), { persist: false });
   document.getElementById('themeBtn')?.addEventListener('click', toggleTheme);
+  media()?.addEventListener?.('change', () => {
+    if (themeMode() === 'system') applyTheme('system', { persist: false });
+  });
 }
 
 const MOON_ICON =
