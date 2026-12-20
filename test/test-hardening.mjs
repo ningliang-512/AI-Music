@@ -234,7 +234,7 @@ const { player, playTracks } = await import(`${base}/core/player.js`);
   check('request size caps wired', kt.includes('MAX_BODY_BYTES')
     && kt.includes('MAX_HEADER_COUNT') && kt.includes('MAX_REQ_JSON_CHARS'));
   check('destroy cancels pending+http', kt.includes('pendingCalls.values.forEach')
-    && kt.includes('httpFutures.forEach') && kt.includes('activeConns.forEach'));
+    && kt.includes('httpFutures.forEach') && kt.includes('activeCalls.forEach'));
   const store = fs.readFileSync(new URL(
     '../app/src/main/java/com/ning/sonic/PluginStore.kt', import.meta.url), 'utf8');
   check('pending ttl wired', store.includes('PENDING_TTL_MS') && store.includes('prunePendingLocked'));

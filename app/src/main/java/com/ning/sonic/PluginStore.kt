@@ -715,16 +715,15 @@ object PluginStore {
                 url, allowlist = null, allowPrivateNetwork = false,
                 secrets = emptyList(), body = null, headerValues = emptyList()
             )
-            val conn = (url.openConnection() as java.net.HttpURLConnection).apply {
-                connectTimeout = 10_000
-                readTimeout = 15_000
-                instanceFollowRedirects = false
-                setRequestProperty("User-Agent", "Aoi/${BuildConfig.VERSION_NAME} (plugin import)")
-            }
-            try {
-                val status = conn.responseCode
+            // 0.42 OkHttp + GuardedDns：连接固定到已检查 IP，根治 TOCTOU
+            val client = PinnedHttp.client({ false }, 10_000, 15_000)
+            val req = okhttp3.Request.Builder().url(url)
+                .header("User-Agent", "Aoi/${BuildConfig.VERSION_NAME} (plugin import)")
+                .build()
+            client.newCall(req).execute().use { resp ->
+                val status = resp.code
                 if (status in 301..308 && status != 304) {
-                    val location = conn.getHeaderField("Location")
+                    val location = resp.header("Location")
                     require(location != null && redirects < 5) { "下载重定向次数过多" }
                     val next = URL(url, location)
                     require(!PluginNetGuard.isDowngrade(url, next)) {
@@ -733,10 +732,10 @@ object PluginStore {
                     require(next.protocol == "https") { "只允许 https 链接导入" }
                     redirects++
                     url = next
-                    continue
+                    return@use
                 }
                 require(status in 200..299) { "下载失败（HTTP $status）" }
-                val bytes = conn.inputStream.use { input ->
+                val bytes = resp.body?.byteStream()?.use { input ->
                     val buf = ByteArray(MAX_PLUGIN_BYTES + 1)
                     var total = 0
                     while (true) {
@@ -746,11 +745,11 @@ object PluginStore {
                         require(total <= MAX_PLUGIN_BYTES) { "脚本超过 1MB 上限" }
                     }
                     buf.copyOf(total)
-                }
+                } ?: ByteArray(0)
                 return String(bytes, Charsets.UTF_8)
-            } finally {
-                conn.disconnect()
             }
+            // 重定向继续下一跳
+            continue
         }
     }
 

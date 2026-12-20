@@ -15,7 +15,10 @@ import android.webkit.WebViewClient
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
-import java.net.HttpURLConnection
+import okhttp3.Call
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.net.URL
 import java.security.MessageDigest
 import java.util.UUID
@@ -173,11 +176,11 @@ object PluginRuntime {
         /** 无在途方法调用、无在途 HTTP 子请求才可空闲淘汰。 */
         fun isIdle(): Boolean =
             !destroyed && pendingCalls.isEmpty() && httpFutures.isEmpty() &&
-                activeConns.isEmpty()
+                activeCalls.isEmpty()
 
         private val httpPermits = Semaphore(MAX_HTTP_PER_PLUGIN, true)
         private val httpFutures = ConcurrentHashMap.newKeySet<Future<*>>()
-        private val activeConns = ConcurrentHashMap.newKeySet<HttpURLConnection>()
+        private val activeCalls = ConcurrentHashMap.newKeySet<Call>()
 
         private class PendingCall {
             val latch = CountDownLatch(1)
@@ -368,8 +371,8 @@ object PluginRuntime {
             // 取消关联 HTTP 任务并断开进行中的连接
             httpFutures.forEach { it.cancel(true) }
             httpFutures.clear()
-            activeConns.forEach { try { it.disconnect() } catch (_: Exception) {} }
-            activeConns.clear()
+            activeCalls.forEach { try { it.cancel() } catch (_: Exception) {} }
+            activeCalls.clear()
             mainHandler.post {
                 webView?.apply {
                     stopLoading()
@@ -504,7 +507,9 @@ object PluginRuntime {
         /** 把底层网络异常翻译成可区分的提示：网络不通 ≠ 插件未就绪。 */
         private fun networkErrorMessage(reqJson: String, e: Exception): String {
             // 资源上限类错误原样回传，不翻译成网络问题
-            e.message?.takeIf { it.startsWith("PLUGIN_BUSY") }?.let { return it }
+            e.message?.takeIf {
+                it.startsWith("PLUGIN_BUSY") || it.contains("被拦截")
+            }?.let { return it }
             val host = try {
                 URL(JSONObject(reqJson).optString("url")).host
             } catch (_: Exception) { "" }
@@ -514,7 +519,7 @@ object PluginRuntime {
                     "网络不通：无法解析$where（检查网络/VPN 路由）"
                 is java.net.ConnectException ->
                     "网络不通：无法连接$where（检查网络/VPN 路由）"
-                is java.net.SocketTimeoutException ->
+                is java.net.SocketTimeoutException, is java.io.InterruptedIOException ->
                     "网络超时：连接$where 超时（检查网络/VPN 路由）"
                 is javax.net.ssl.SSLException ->
                     "网络不通：与$where 的 TLS 连接失败"
@@ -567,94 +572,104 @@ object PluginRuntime {
                     throw e
                 }
                 PluginStore.logNetwork(context, pluginId, url.host)
-                val conn = url.openConnection() as HttpURLConnection
-                // 0.17.1：连接登记后配置/请求头/写体/读响应全程同一 try/finally，
-                // 任一步异常都移除登记并 disconnect，不再漏清理
-                activeConns.add(conn)
+                // 0.42 OkHttp + GuardedDns：解析与连接同一批已检查 IP，根治 TOCTOU
+                val client = PinnedHttp.client(
+                    { allowPrivate }, minOf(timeoutMs, 10_000).toLong(), timeoutMs.toLong())
+                val reqBuilder = Request.Builder().url(url)
+                    .header("User-Agent",
+                        "Mozilla/5.0 (Linux; Android) Aoi/${BuildConfig.VERSION_NAME}")
+                    .header("Accept-Encoding", "identity")
+                // 请求头过滤：Host/Content-Length 等由连接层管理；Authorization 不转发
+                for (name in headers.keys()) {
+                    val lower = name.lowercase()
+                    if (lower in setOf("host", "content-length", "connection",
+                            "authorization", "accept-encoding")) continue
+                    reqBuilder.header(name, headers.optString(name))
+                }
+                val reqBody = if (body != null && method in setOf("POST", "PUT", "PATCH")) {
+                    val ct = headers.keys().asSequence()
+                        .firstOrNull { it.equals("content-type", true) }
+                        ?.let { headers.optString(it) }
+                    body.toByteArray(Charsets.UTF_8)
+                        .toRequestBody(ct?.toMediaTypeOrNull())
+                } else null
+                reqBuilder.method(method, reqBody)
+                val call = client.newCall(reqBuilder.build())
+                activeCalls.add(call)
                 try {
-                    conn.apply {
-                        requestMethod = method
-                        connectTimeout = minOf(timeoutMs, 10_000)
-                        readTimeout = timeoutMs
-                        instanceFollowRedirects = false
-                        setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) Aoi/${BuildConfig.VERSION_NAME}")
-                        setRequestProperty("Accept-Encoding", "identity")
-                    }
-                    // 请求头过滤：Host/Content-Length 等由连接层管理；Authorization 不转发
-                    // （插件不应持有账号令牌；密码类配置不注入，凭证出现在请求中会被守卫拦截）
-                    for (name in headers.keys()) {
-                        val lower = name.lowercase()
-                        if (lower in setOf("host", "content-length", "connection", "authorization", "accept-encoding")) {
-                            continue
-                        }
-                        conn.setRequestProperty(name, headers.optString(name))
-                    }
-                    if (body != null && method in setOf("POST", "PUT", "PATCH")) {
-                        conn.doOutput = true
-                        conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-                    }
-                    val status = conn.responseCode
-                    if (status in 301..308 && status != 304) {
-                        val location = conn.getHeaderField("Location")
-                        // 0.38 重定向语义统一：超限/缺 Location 明确报错，不把 3xx 当普通响应
-                        if (location == null) throw PluginNetGuard.BlockedException(
-                            "插件网络失败：重定向缺少 Location（HTTP $status）")
-                        if (redirects >= 5) throw PluginNetGuard.BlockedException(
-                            "插件网络失败：重定向次数超过 5 次上限")
-                        if (true) {
+                    val resp = call.execute()
+                    resp.use {
+                        val status = resp.code
+                        if (status in 301..308 && status != 304) {
+                            val location = resp.header("Location")
+                            if (location == null) throw PluginNetGuard.BlockedException(
+                                "插件网络失败：重定向缺少 Location（HTTP $status）")
+                            if (redirects >= 5) throw PluginNetGuard.BlockedException(
+                                "插件网络失败：重定向次数超过 5 次上限")
                             val next = URL(url, location)
                             if (PluginNetGuard.isDowngrade(url, next)) {
                                 PluginStore.logNetwork(
-                                    context, pluginId, "BLOCKED-DOWNGRADE ${next.host}"
-                                )
+                                    context, pluginId, "BLOCKED-DOWNGRADE ${next.host}")
                                 PluginStore.noteBlockedDomain(context, pluginId, next.host)
                                 throw PluginNetGuard.BlockedException(
-                                    "插件网络被拦截：重定向从 https 降级到 http（${next.host}）"
-                                )
+                                    "插件网络被拦截：重定向从 https 降级到 http（${next.host}）")
                             }
                             redirects++
                             url = next
-                            continue
+                            return@use Unit
                         }
-                    }
-                    var stream = if (status >= 400) conn.errorStream else conn.inputStream
-                    if (stream != null && (conn.contentEncoding ?: "").contains("gzip", true)) {
-                        stream = java.util.zip.GZIPInputStream(stream)
-                    }
-                    val bytes = stream?.use { input ->
-                        val buf = ByteArray(MAX_RESPONSE_BYTES + 1)
-                        var total = 0
-                        while (true) {
-                            val n = input.read(buf, total, buf.size - total)
-                            if (n < 0) break
-                            total += n
-                            require(total <= MAX_RESPONSE_BYTES) { "响应超过 2MB 上限" }
+                        var stream = resp.body?.byteStream()
+                        if (stream != null &&
+                            (resp.header("Content-Encoding") ?: "").contains("gzip", true)) {
+                            stream = java.util.zip.GZIPInputStream(stream)
                         }
-                        buf.copyOf(total)
-                    } ?: ByteArray(0)
-
-                    val respHeaders = JSONObject()
-                    for ((k, v) in conn.headerFields) {
-                        if (k != null) respHeaders.put(k.lowercase(), v.joinToString(", "))
+                        val bytes = stream?.use { input ->
+                            val buf = ByteArray(MAX_RESPONSE_BYTES + 1)
+                            var total = 0
+                            while (true) {
+                                val n = input.read(buf, total, buf.size - total)
+                                if (n < 0) break
+                                total += n
+                                require(total <= MAX_RESPONSE_BYTES) { "响应超过 2MB 上限" }
+                            }
+                            buf.copyOf(total)
+                        } ?: ByteArray(0)
+                        val respHeaders = JSONObject()
+                        for (name in resp.headers.names()) {
+                            respHeaders.put(name.lowercase(),
+                                resp.headers.values(name).joinToString(", "))
+                        }
+                        Log.i(TAG, "http $pluginId ${url.host} status=$status bytes=${bytes.size}")
+                        val contentType = resp.header("Content-Type") ?: ""
+                        val isText = contentType.startsWith("text/") ||
+                            contentType.contains("json") || contentType.contains("xml") ||
+                            contentType.contains("javascript") || contentType.isEmpty()
+                        return JSONObject()
+                            .put("ok", true)
+                            .put("status", status)
+                            .put("headers", respHeaders)
+                            .put("body",
+                                if (isText) String(bytes, Charsets.UTF_8)
+                                else Base64.encodeToString(bytes, Base64.NO_WRAP))
+                            .put("bodyBase64", !isText)
                     }
-                    Log.i(TAG, "http $pluginId ${url.host} status=$status bytes=${bytes.size}")
-                    val contentType = conn.contentType ?: ""
-                    val isText = contentType.startsWith("text/") ||
-                        contentType.contains("json") || contentType.contains("xml") ||
-                        contentType.contains("javascript") || contentType.isEmpty()
-                    return JSONObject()
-                        .put("ok", true)
-                        .put("status", status)
-                        .put("headers", respHeaders)
-                        .put(
-                            "body",
-                            if (isText) String(bytes, Charsets.UTF_8)
-                            else Base64.encodeToString(bytes, Base64.NO_WRAP)
-                        )
-                        .put("bodyBase64", !isText)
+                    // 重定向分支落到这里继续下一跳（守卫在循环头逐跳执行）
+                    continue
+                } catch (e: PluginNetGuard.BlockedException) {
+                    // GuardedDns 连接时拦截也记 BLOCKED（checkHop 已记的重复记无害）
+                    if (e.message?.contains("被拦截") == true) {
+                        PluginStore.logNetwork(context, pluginId, "BLOCKED ${url.host}")
+                        PluginStore.noteBlockedDomain(context, pluginId, url.host)
+                    }
+                    throw e
+                } catch (e: java.net.UnknownHostException) {
+                    if (e.message?.contains("被拦截") == true) {
+                        PluginStore.logNetwork(context, pluginId, "BLOCKED ${url.host}")
+                        PluginStore.noteBlockedDomain(context, pluginId, url.host)
+                    }
+                    throw e
                 } finally {
-                    activeConns.remove(conn)
-                    conn.disconnect()
+                    activeCalls.remove(call)
                 }
             }
         }

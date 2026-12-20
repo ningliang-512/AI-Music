@@ -10,5 +10,8 @@ Third-party components
    These files are distributed under GPL-3.0, not under this project's MIT license.
    Hashes are pinned in preset-manifest.json in the same directory.
 
-2. AndroidX / Media3 and other Gradle dependencies are fetched at build time
+2. OkHttp 4.12.0 (com.squareup.okhttp3:okhttp), Apache License 2.0.
+   https://github.com/square/okhttp
+
+3. AndroidX / Media3 and other Gradle dependencies are fetched at build time
    and remain under their respective licenses (Apache-2.0 etc.).

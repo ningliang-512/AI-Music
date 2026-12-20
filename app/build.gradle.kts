@@ -12,8 +12,8 @@ android {
         // minSdk 26：Media3 与 WebViewAssetLoader 的舒适下限；ning 的 Find X9 Pro 远高于此。
         minSdk = 26
         targetSdk = 35
-        versionCode = 57
-        versionName = "0.41.1"
+        versionCode = 58
+        versionName = "0.42.0"
     }
 
     buildFeatures {
@@ -77,5 +77,7 @@ dependencies {
     implementation("androidx.media3:media3-session:1.5.1")
     // 0.24 波点扫码登录二维码生成（Apache-2.0，仅 core 编码）
     implementation("com.google.zxing:core:3.5.3")
+    // 0.42 TOCTOU 根治：自定义 Dns 固定已检查 IP（Apache-2.0）
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
     testImplementation("junit:junit:4.13.2")
 }

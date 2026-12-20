@@ -65,9 +65,9 @@ check('diagnostics format cleared', (ma.match(/cachedFormatJson = ""/g) || []).l
 const rt = read('../app/src/main/java/com/ning/sonic/PluginRuntime.kt');
 check('runtime cap + idle eviction', rt.includes('MAX_RUNTIMES = 4')
   && rt.includes('evictIdleRuntimesLocked') && rt.includes('fun isIdle()'));
-check('http finally covers config', rt.includes('activeConns.add(conn)')
-  && rt.indexOf('activeConns.add(conn)') < rt.indexOf('conn.apply {')
-  && rt.includes('activeConns.remove(conn)'));
+check('http finally covers config', rt.includes('activeCalls.add(call)')
+  && rt.indexOf('activeCalls.add(call)') < rt.indexOf('call.execute()')
+  && rt.includes('activeCalls.remove(call)'));
 
 console.log(`\n${pass} pass, ${fail} fail`);
 process.exit(fail ? 1 : 0);

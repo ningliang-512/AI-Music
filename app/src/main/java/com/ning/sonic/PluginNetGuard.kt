@@ -16,11 +16,11 @@ import java.net.URL
  * 4. 凭证不得出现在 URL/请求体/请求头中（密码类 userVariables 本就不注入沙箱，
  *    这里再兜底拦截脚本以任何方式拼出的凭证值与 URL userinfo）。
  *
- * 已知残余风险：DNS 检查与 HttpURLConnection 实际连接之间存在 TOCTOU 窗口
- * （连接层会再次解析）；钉 IP 会破坏 TLS SNI/证书校验，故以「连接前紧邻检查 +
- * 白名单域名」为当前取舍，记录于 docs/ANDROID_PLAN.md 0.13 章。
- * 0.34.1 增加双重解析一致性检查（紧邻两次解析、任一结果含内网即拦截）缩小
- * rebinding 窗口；这只是缓解，TOCTOU 并未消除，不宣称已解。
+ * 0.42 TOCTOU 根治：插件/导入/播放流改走 OkHttp + GuardedDns，解析与连接
+ * 用同一批已检查 IP（见 GuardedDns.kt），不再有二次解析窗口。checkHop
+ * 只做协议/白名单/凭证/字面量检查，域名解析私网拦截在连接时由 Dns 执行。
+ * 封面仍走 WebView 加载、无法固定连接，保留 checkPublicHost 预检查，
+ * 该路径残余窗口如实标注。
  */
 object PluginNetGuard {
 
@@ -123,13 +123,40 @@ object PluginNetGuard {
         ) {
             throw BlockedException("插件网络被拦截：请求中包含凭证值，已阻止外发")
         }
-        if (!allowPrivateNetwork) checkPublicHost(host)
+        if (!allowPrivateNetwork) checkLiteralHost(host)
     }
 
     /**
-     * 私网拦截（0.38 播放流/封面复用）：双重解析，任一含内网即拦截。
-     * 只拦私网/回环/链路本地/CGNAT/保留段，不套域名白名单（播放 CDN
-     * 常不在插件扫描白名单，套白名单误杀）。TOCTOU 残余见文件头，不宣称根治。
+     * 字面量/本地名拦截（0.42）：OkHttp 对 IP 字面量 host 不走 Dns，
+     * 必须在请求前拦；普通域名不在此解析，连接时由 GuardedDns 检查并固定。
+     */
+    fun checkLiteralHost(host: String) {
+        if (host.isEmpty()) throw BlockedException("网络被拦截：地址缺少主机名")
+        val h = host.lowercase().trimEnd('.')
+        if (h == "localhost" || h.endsWith(".local")) {
+            throw BlockedException("网络被拦截：$host 为本地地址（防 SSRF）")
+        }
+        val literal = parseIpLiteral(h) ?: return
+        if (isPrivateAddress(literal)) {
+            throw BlockedException(
+                "网络被拦截：$host 为内网/回环地址（防 SSRF）；" +
+                    "自建局域网服务类插件可在设置页为该插件开启「允许局域网」")
+        }
+    }
+
+    /** 仅当 host 是 IPv4/IPv6 字面量时返回地址，否则 null（不触发 DNS）。 */
+    fun parseIpLiteral(host: String): InetAddress? {
+        val h = host.removeSurrounding("[", "]")
+        val isV4 = h.matches(Regex("[0-9]{1,3}([.][0-9]{1,3}){3}"))
+        val isV6 = h.contains(':')
+        if (!isV4 && !isV6) return null
+        return try { InetAddress.getByName(h) } catch (_: Exception) { null }
+    }
+
+    /**
+     * 私网预检查（封面路径复用）：双重解析，任一含内网即拦截。
+     * 封面走 WebView 加载无法固定连接，此路径仍有重解析窗口，如实标注；
+     * 插件/导入/播放流已由 GuardedDns 在连接时根治，不再走这里。
      */
     fun checkPublicHost(host: String) {
         if (host.isEmpty()) throw BlockedException("网络被拦截：地址缺少主机名")

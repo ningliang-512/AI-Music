@@ -4,9 +4,14 @@
  * { version, date, added?: [], improved?: [], fixed?: [] }，每条一句话人话要点。
  * APP_VERSION 须与 app/build.gradle.kts 的 versionName 同步。
  */
-export const APP_VERSION = '0.41.1';
+export const APP_VERSION = '0.42.0';
 
 export const CHANGELOG = [
+  {
+    version: '0.42.0',
+    date: '2026-12-20',
+    improved: ['安全根治：插件、导入链接与播放流的网络连接固定到已检查的公网地址，堵住 DNS 重绑定指向局域网的窗口'],
+  },
   {
     version: '0.41.1',
     date: '2026-12-20',
