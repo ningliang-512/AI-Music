@@ -237,7 +237,14 @@ class PlaybackService : MediaSessionService() {
         registerEqRouteCallback()
         handler.post(sleepTick)
 
+        // 0.43 F2：点击媒体卡片/通知回 Aoi
+        val sessionIntent = android.app.PendingIntent.getActivity(
+            this, 0,
+            android.content.Intent(this, MainActivity::class.java)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
         mediaSession = MediaSession.Builder(this, player)
+            .setSessionActivity(sessionIntent)
             .setCallback(SessionCallback())
             .setCustomLayout(customLayout())
             .build()

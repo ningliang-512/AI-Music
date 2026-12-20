@@ -21,6 +21,17 @@
       }
     } catch (e) { /* 忽略损坏的本地设置 */ }
   </script>
+  <script>
+    // 0.43 原生安全区 -> CSS 变量（edge-to-edge，防双重避让只走这一条链）
+    window.__sonicInsets = function (i) {
+      var r = document.documentElement.style;
+      r.setProperty('--safe-top', (i.top || 0) + 'px');
+      r.setProperty('--safe-bottom', (i.bottom || 0) + 'px');
+      r.setProperty('--safe-left', (i.left || 0) + 'px');
+      r.setProperty('--safe-right', (i.right || 0) + 'px');
+      r.setProperty('--ime-bottom', (i.imeBottom || 0) + 'px');
+    };
+  </script>
   <link rel="manifest" href="./manifest.json">
   <link rel="icon" href="./assets/icon.png" type="image/png">
   <link rel="apple-touch-icon" href="./assets/icon.png">

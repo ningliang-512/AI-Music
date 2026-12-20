@@ -5,7 +5,7 @@
         <item name="android:statusBarColor">#0b0d0e</item>
         <item name="android:navigationBarColor">#0b0d0e</item>
         <item name="android:colorAccent">#2fd3a8</item>
-        <item name="android:windowSplashScreenBackground">#a9dcff</item>
+        <item name="android:windowSplashScreenBackground">#0b0d0e</item>
         <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
         <item name="android:windowSplashScreenAnimationDuration">200</item>
     </style>

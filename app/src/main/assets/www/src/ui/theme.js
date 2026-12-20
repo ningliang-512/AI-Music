@@ -38,7 +38,7 @@ export function applyTheme(mode, { persist = true } = {}) {
   document.querySelectorAll('[data-act="set-theme"]').forEach((el) => {
     el.classList.toggle('on', el.dataset.theme === m);
   });
-  try { window.SonicNative?.setTheme?.(next === 'dark'); } catch { /* Web 版无桥 */ }
+  try { window.SonicNative?.setThemeMode?.(m) ?? window.SonicNative?.setTheme?.(next === 'dark'); } catch { /* Web 版无桥 */ }
   if (persist && state.settings.theme !== m) updateSettings({ theme: m });
   return next;
 }

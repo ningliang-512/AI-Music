@@ -53,6 +53,8 @@ class MainActivity : Activity() {
 
     private lateinit var webView: WebView
     private var rootLayout: android.widget.FrameLayout? = null
+    private var lastInsetsJson: String? = null
+    private var themeMode: String = "light"
     private var controller: MediaController? = null
     // 0.17.1：MediaController 连接 Future 成员化，销毁时取消/释放防竞态
     private var controllerFuture: com.google.common.util.concurrent.ListenableFuture<MediaController>? = null
@@ -155,6 +157,35 @@ class MainActivity : Activity() {
         else overlay.animate().alpha(0f).setDuration(220).withEndAction(finish).start()
     }
 
+    private fun systemDarkNow(): Boolean =
+        (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+
+    private fun resolvedDark(mode: String): Boolean = when (mode) {
+        "dark" -> true
+        "system" -> systemDarkNow()
+        else -> false
+    }
+
+    /** 0.43 状态栏适配：透明系统栏 + 图标深浅与实际主题同步（首帧/切换/系统变化共用）。 */
+    private fun applyWindowTheme(dark: Boolean) {
+        val bg = if (dark) DARK_BG else LIGHT_BG
+        window.statusBarColor = android.graphics.Color.TRANSPARENT
+        window.navigationBarColor = android.graphics.Color.TRANSPARENT
+        val controller = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
+        controller.isAppearanceLightStatusBars = !dark
+        controller.isAppearanceLightNavigationBars = !dark
+        if (::webView.isInitialized) webView.setBackgroundColor(bg)
+        rootLayout?.setBackgroundColor(bg)
+    }
+
+    private fun pushInsetsToJs() {
+        val json = lastInsetsJson ?: return
+        if (::webView.isInitialized) {
+            webView.evaluateJavascript("window.__sonicInsets && window.__sonicInsets($json)", null)
+        }
+    }
+
     private fun buildSplashOverlay(dark: Boolean): android.view.View {
         val density = resources.displayMetrics.density
         fun dp(v: Int) = (v * density).toInt()
@@ -209,10 +240,13 @@ class MainActivity : Activity() {
             .build()
 
         val shellPrefs = getSharedPreferences("sonic_shell", MODE_PRIVATE)
-        val darkTheme = shellPrefs.getBoolean("theme_dark", false)
+        // 0.43：持久化主题模式（light/dark/system），旧 theme_dark 布尔作迁移回退
+        themeMode = shellPrefs.getString("theme_mode", null)
+            ?: if (shellPrefs.getBoolean("theme_dark", false)) "dark" else "light"
+        val darkTheme = resolvedDark(themeMode)
         val themeBg = if (darkTheme) DARK_BG else LIGHT_BG
-        window.statusBarColor = themeBg
-        window.navigationBarColor = themeBg
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
+        applyWindowTheme(darkTheme)
         webView = WebView(this).apply { setBackgroundColor(themeBg) }
         // 系统栏 inset：内容不再钻到状态栏/导航栏底下（浅色主题下尤其明显）
         val root = android.widget.FrameLayout(this).apply {
@@ -246,19 +280,26 @@ class MainActivity : Activity() {
             splashDismissed = true
             handler.post { requestNotificationPermissionIfNeeded() }
         }
-        root.setOnApplyWindowInsetsListener { view, insets ->
-            if (android.os.Build.VERSION.SDK_INT >= 30) {
+        root.setOnApplyWindowInsetsListener { _, insets ->
+            // 0.43 edge-to-edge：WebView 占满窗口，安全区经 CSS 变量交给页面（根布局不再 padding，防双重避让）
+            val density = resources.displayMetrics.density
+            fun dp(v: Int) = Math.round(v / density)
+            val json = if (android.os.Build.VERSION.SDK_INT >= 30) {
                 val bars = insets.getInsets(
-                    android.view.WindowInsets.Type.systemBars()
-                )
-                view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                    android.view.WindowInsets.Type.systemBars() or
+                        android.view.WindowInsets.Type.displayCutout())
+                val gesture = insets.getInsets(android.view.WindowInsets.Type.systemGestures())
+                val ime = insets.getInsets(android.view.WindowInsets.Type.ime())
+                "{top:${dp(bars.top)},bottom:${dp(bars.bottom)},left:${dp(bars.left)},right:${dp(bars.right)}," +
+                    "gestureTop:${dp(gesture.top)},gestureBottom:${dp(gesture.bottom)}," +
+                    "gestureLeft:${dp(gesture.left)},gestureRight:${dp(gesture.right)},imeBottom:${dp(ime.bottom)}}"
             } else {
                 @Suppress("DEPRECATION")
-                view.setPadding(
-                    insets.systemWindowInsetLeft, insets.systemWindowInsetTop,
-                    insets.systemWindowInsetRight, insets.systemWindowInsetBottom
-                )
+                "{top:${dp(insets.systemWindowInsetTop)},bottom:${dp(insets.systemWindowInsetBottom)}," +
+                    "left:${dp(insets.systemWindowInsetLeft)},right:${dp(insets.systemWindowInsetRight)}," +
+                    "gestureTop:0,gestureBottom:0,gestureLeft:0,gestureRight:0,imeBottom:0}"
             }
+            if (json != lastInsetsJson) { lastInsetsJson = json; pushInsetsToJs() }
             insets
         }
         setContentView(root)
@@ -421,6 +462,8 @@ class MainActivity : Activity() {
                 Log.i(TAG, "webview cache cleared for version $versionCode")
             }
             webView.loadUrl("https://appassets.androidplatform.net/assets/www/index.html")
+        webView.postDelayed({ pushInsetsToJs() }, 300)
+        webView.postDelayed({ pushInsetsToJs() }, 1200)
         }
 
         connectController()
@@ -749,6 +792,7 @@ class MainActivity : Activity() {
         val dark = (newConfig.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
             android.content.res.Configuration.UI_MODE_NIGHT_YES
         runOnUiThread {
+            if (themeMode == "system") applyWindowTheme(dark)
             webView.evaluateJavascript("window.__sonicSystemTheme && window.__sonicSystemTheme($dark)", null)
         }
     }
@@ -796,21 +840,17 @@ class MainActivity : Activity() {
                 android.content.res.Configuration.UI_MODE_NIGHT_YES
 
         @JavascriptInterface
-        fun setTheme(dark: Boolean) {
-            // 0.31：持久化到原生，下次冷启动首帧即选对启动页/根背景色
+        fun setTheme(dark: Boolean) = setThemeMode(if (dark) "dark" else "light")
+
+        /** 0.43：主题模式同步（light/dark/system），原生持久化模式本身，冷启动首帧即对。 */
+        @JavascriptInterface
+        fun setThemeMode(mode: String) {
+            val m = if (mode in listOf("light", "dark", "system")) mode else "light"
+            themeMode = m
+            val dark = resolvedDark(m)
             getSharedPreferences("sonic_shell", MODE_PRIVATE)
-                .edit().putBoolean("theme_dark", dark).apply()
-            runOnUiThread {
-                val bg = if (dark) DARK_BG else LIGHT_BG
-                window.statusBarColor = bg
-                window.navigationBarColor = bg
-                val controller = androidx.core.view.WindowCompat
-                    .getInsetsController(window, window.decorView)
-                controller.isAppearanceLightStatusBars = !dark
-                controller.isAppearanceLightNavigationBars = !dark
-                webView.setBackgroundColor(bg)
-                rootLayout?.setBackgroundColor(bg)
-            }
+                .edit().putString("theme_mode", m).putBoolean("theme_dark", dark).apply()
+            runOnUiThread { applyWindowTheme(dark) }
         }
 
         /**
