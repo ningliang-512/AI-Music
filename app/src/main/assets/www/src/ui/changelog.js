@@ -4,9 +4,14 @@
  * { version, date, added?: [], improved?: [], fixed?: [] }，每条一句话人话要点。
  * APP_VERSION 须与 app/build.gradle.kts 的 versionName 同步。
  */
-export const APP_VERSION = '0.35.0';
+export const APP_VERSION = '0.36.0';
 
 export const CHANGELOG = [
+  {
+    version: '0.36.0',
+    date: '2026-12-20',
+    improved: ['播放状态反馈：取链/自动换源/缓冲/播放中分开显示，加载时不再冒充播放中；全部失败时播放页显示原因，可重试或手动换源，手动选的源失败不会被悄悄换掉'],
+  },
   {
     version: '0.35.0',
     date: '2026-12-20',

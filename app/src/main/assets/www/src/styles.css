@@ -1568,3 +1568,16 @@ details.fold>*:last-child{margin-bottom:14px}
 .report-day { flex: 1 0 18px; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 6px; font-size: 11px; color: var(--muted, #888); }
 .report-bar { width: 14px; border-radius: 4px 4px 2px 2px; background: var(--accent, #0f766e); }
 .report-day.future { opacity: .35; }
+
+/* 0.36 播放状态反馈 */
+.pb-phase { font-size: 11.5px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pb-phase.is-failed, .sheet-phase.is-failed { color: #d64545; }
+.sheet-phase { font-size: 12.5px; color: var(--dim); text-align: center; margin-top: 4px; }
+.sheet-fail { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 8px; }
+.sheet-fail[hidden] { display: none; }
+.fail-act { border: 1px solid var(--border, rgba(0,0,0,.15)); background: var(--accent-soft); color: var(--accent); border-radius: 999px; padding: 6px 14px; font-size: 13px; font-weight: 650; }
+.play-btn.is-loading { position: relative; pointer-events: none; }
+.play-btn.is-loading::after { content: ''; width: 18px; height: 18px; border-radius: 50%; border: 2.5px solid currentColor; border-top-color: transparent; animation: aoi-spin .8s linear infinite; }
+.play-btn.lg.is-loading::after { width: 26px; height: 26px; }
+@keyframes aoi-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .play-btn.is-loading::after { animation-duration: 2s; } }

@@ -35,6 +35,8 @@ const MEDIA_ERRORS = {
 export const player = {
   track: null,
   status: 'idle',
+  phase: 'idle', // 0.36 用户可见播放阶段，与 status 分离
+  phaseMessage: '',
   position: 0,
   duration: 0,
   volume: state.settings.volume ?? 0.8,
@@ -48,6 +50,20 @@ export const player = {
   speed: normalizeSpeed(state.settings.playbackSpeed ?? 1), // 0.20 实际倍速（原生回传）
   speedSupported: null, // null=未探测
 };
+
+export const PHASE_LABELS = {
+  resolving: '正在准备播放', switching: '正在寻找可播放版本', buffering: '正在加载音频',
+  playing: '正在播放', failed: '播放失败', paused: '已暂停', idle: '未在播放',
+};
+let manualSourceLock = null; // 0.36 手动选源锁：{source, trackId}，失败不静默换源
+function setPhase(phase, token) {
+  if (token != null && token !== loadTokenRef()) return false;
+  player.phase = phase;
+  player.phaseMessage = PHASE_LABELS[phase] || '';
+  return true;
+}
+// loadToken 在下方声明，函数提升引用避免 TDZ（调用时已初始化）
+function loadTokenRef() { return loadToken; }
 
 audio.volume = player.volume;
 audio.muted = player.muted;
@@ -214,6 +230,8 @@ if (nativeBridge) {
     switch (ev.type) {
       case 'playing':
         player.status = 'playing';
+        setPhase('playing');
+        manualSourceLock = null;
         player.error = null;
         emitPlayer();
         recordPlaying(player.track);
@@ -222,12 +240,14 @@ if (nativeBridge) {
       case 'paused':
         if (player.status !== 'error') {
           player.status = 'paused';
+          setPhase('paused');
           emitPlayer();
         }
         break;
       case 'buffering':
-        if (player.status === 'playing') {
-          player.status = 'loading';
+        if (player.status === 'playing' || player.status === 'loading') {
+          if (player.status === 'playing') player.status = 'loading';
+          setPhase('buffering');
           emitPlayer();
         }
         break;
@@ -244,6 +264,7 @@ if (nativeBridge) {
         // 0.20 P0-1 双保险：睡眠停止命中时不自动切歌、不单曲重播
         if (sleepShouldStopAtEnd()) {
           player.status = 'paused';
+          setPhase('paused');
           emitPlayer();
           emit('toast', { type: 'info', message: '睡眠定时：已停止播放' });
           break;
@@ -285,6 +306,7 @@ if (nativeBridge) {
     else if (command === 'prev') prev().catch(fail);
     else if (command === 'sleepStopped') {
       player.status = 'paused';
+      setPhase('paused');
       emitPlayer();
       emit('toast', { type: 'info', message: '睡眠定时：已停止播放' });
     } else if (command === 'sleepCancelled') {
@@ -360,6 +382,8 @@ function snapshot() {
   return {
     track: player.track,
     status: player.status,
+    phase: player.phase,
+    phaseMessage: player.phaseMessage,
     duration: player.duration,
     error: player.error,
     shuffle: player.shuffle,
@@ -388,6 +412,7 @@ function fail(err) {
     ? err
     : new AppError('PLAYBACK_FAILED', err?.message || '播放失败', { cause: err, retriable: true });
   player.status = 'error';
+  setPhase('failed');
   const guide = guidanceFor(appErr.code);
   player.error = {
     code: appErr.code, message: appErr.message, retriable: appErr.retriable,
@@ -426,6 +451,7 @@ async function maybePlay() {
     if (err?.name === 'AbortError') return; // 快速切歌导致的取消，忽略
     if (err?.name === 'NotAllowedError') {
       player.status = 'paused';
+      setPhase('paused');
       emitPlayer();
       emit('toast', { type: 'warn', message: '浏览器要求先与页面交互后才能自动播放' });
       return;
@@ -570,9 +596,11 @@ function maybePrefetchNext() {
 
 async function tryLoad(track, {
   autoplay = true, qualityCap = 0, altIndex = 0, token, signal, startPosition = 0, auto = false,
+  phase = 'resolving',
 } = {}) {
   player.track = track;
   player.status = 'loading';
+  setPhase(phase, token);
   player.position = startPosition || 0;
   player.duration = track.duration || 0;
   player.error = null;
@@ -587,10 +615,13 @@ async function tryLoad(track, {
   console.log(`[sonic] resolve ${track.source} cap=${qualityCap} ${Math.round(performance.now() - resolveT0)}ms`);
   player.quality = track.qualityLabel || '';
   if (token !== loadToken) return false; // 已切到其它曲目
+  setPhase('buffering', token); // 取链完成，音频加载中（真实 playing 事件才算播放中）
+  emitPlayer();
   if (nativeBridge) {
     await nativeLoad(track, url, autoplay, token, signal, startPosition, auto);
     return token === loadToken;
   }
+  audio.dataset.loadToken = String(token ?? '');
   audio.src = url;
   audio.load();
   if (startPosition > 0) {
@@ -619,10 +650,8 @@ function beginResolve() {
 async function attemptFallback(origTrack, origErr, chain) {
   const tried = new Set([...(origTrack.triedSources || []), origTrack.source]);
   const notes = [];
-  emit('toast', {
-    type: 'warn',
-    message: `「${origTrack.title}」在${sourceName(origTrack.source)}播不了，正在换源…`,
-  });
+  setPhase('switching'); // 0.36 持续状态反馈，不再 toast 打断
+  emitPlayer();
   // 1) 搜索折叠时已知的同名同歌手备选（免搜索、免费版优先）
   const known = (origTrack.altTracks || [])
     .filter((t) => t && !tried.has(t.source) && t.access !== 'preview')
@@ -649,7 +678,7 @@ async function attemptFallback(origTrack, origErr, chain) {
     tried.add(cand.source);
     const token = ++loadToken;
     try {
-      const ok = await tryLoad(cand, { token, signal: beginResolve() });
+      const ok = await tryLoad(cand, { token, signal: beginResolve(), phase: 'switching' });
       if (!ok || chain !== fallbackChain) return true;
       // 切换成功：队列原位置替换为新源曲目，剩余备选留作下次换源
       const rest = candidates.filter((c) => c !== cand && !tried.has(c.source));
@@ -672,7 +701,6 @@ async function attemptFallback(origTrack, origErr, chain) {
         playSession.reset();
       }
       emitPlayer();
-      emit('toast', { type: 'success', message: `已切换到${sourceName(cand.source)}源` });
       return true;
     } catch (err) {
       if (isAbortError(err)) {
@@ -697,6 +725,12 @@ async function attemptFallback(origTrack, origErr, chain) {
 
 async function handleLoadFailure(track, err) {
   if (!track) { fail(err); return false; }
+  // 0.36 手动选源锁：用户指定源失败不静默换源，直接报失败（重试/再选源在播放页）
+  if (manualSourceLock && manualSourceLock.source === track.source
+      && manualSourceLock.trackId === track.id) {
+    fail(err);
+    return false;
+  }
   if (state.settings.autoFallback === false || track.source === 'demo'
       || (track.triedSources || []).length >= 4) {
     fail(err);
@@ -707,9 +741,14 @@ async function handleLoadFailure(track, err) {
 }
 
 async function loadTrack(track, {
-  autoplay = true, qualityCap = 0, altIndex = 0, startPosition = 0, auto = false,
+  autoplay = true, qualityCap = 0, altIndex = 0, startPosition = 0, auto = false, manual = false,
 } = {}) {
   const token = ++loadToken;
+  if (manual) manualSourceLock = { source: track.source, trackId: track.id };
+  else if (!qualityCap && !altIndex
+      && !(manualSourceLock && manualSourceLock.trackId === track.id)) {
+    manualSourceLock = null; // 普通切歌解除手动锁；同曲重试保留
+  }
   restoredNeedsLoad = false;
   if (!qualityCap && !altIndex) fallbackChain += 1; // 手动切歌作废进行中的换源
   try {
@@ -724,6 +763,30 @@ async function loadTrack(track, {
     await handleLoadFailure(track, err);
   }
 }
+
+/* 0.36 失败闭环：重试当前曲（新 loadToken，清失败态）/ 手动选源（上锁） */
+export function retryCurrent() {
+  if (!player.track) return;
+  player.error = null;
+  loadTrack(player.track).catch(fail);
+}
+export function manualCandidates() {
+  return (player.track?.altTracks || []).filter((t) => t && t.source !== player.track.source);
+}
+export async function playManualSource(cand) {
+  if (!cand || !player.track) return;
+  const orig = player.track;
+  const persisted = queueTrack({
+    ...cand,
+    altTracks: [orig, ...(orig.altTracks || [])].filter((t) => t.source !== cand.source),
+  });
+  if (player.index >= 0 && player.index < player.queue.length) {
+    player.queue[player.index] = persisted;
+  }
+  emitPlayer();
+  await loadTrack(persisted, { manual: true });
+}
+export function isManualLocked() { return Boolean(manualSourceLock); }
 
 /* ------------------------------ 队列控制 ------------------------------ */
 
@@ -795,6 +858,8 @@ export async function removeFromQueue(i) {
     player.track = null;
     restoredNeedsLoad = false;
     player.status = 'idle';
+    setPhase('idle');
+    manualSourceLock = null;
     player.position = 0;
     player.duration = 0;
     player.quality = '';
@@ -823,11 +888,12 @@ export function toggle() {
     if (nativeBridge) nativeBridge.pause();
     else audio.pause();
     player.status = 'paused';
+    setPhase('paused');
     emitPlayer();
     return;
   }
   if (player.status === 'error') {
-    loadTrack(player.track);
+    retryCurrent();
     return;
   }
   if (restoredNeedsLoad) {
@@ -843,6 +909,8 @@ export function toggle() {
     return;
   }
   clearSleepLatchManual(); // 手动点播放清睡眠锁存
+  setPhase('buffering');
+  emitPlayer();
   maybePlay().catch(fail);
 }
 
@@ -860,6 +928,7 @@ export async function next({ auto = false } = {}) {
   if (auto && sleepShouldStopAtEnd()) {
     // repeat one 本遍结束也停（播完当前曲语义），不 seek 重播
     player.status = 'paused';
+    setPhase('paused');
     emitPlayer();
     return;
   }
@@ -881,6 +950,7 @@ export async function next({ auto = false } = {}) {
       if (player.repeat === 'all') nextIndex = 0;
       else {
         player.status = 'paused';
+        setPhase('paused');
         if (nativeBridge) {
           nativeBridge.pause();
           nativeBridge.seekTo(0);
@@ -987,7 +1057,10 @@ audio.addEventListener('timeupdate', () => {
 });
 
 audio.addEventListener('playing', () => {
+  if (audio.dataset.loadToken && Number(audio.dataset.loadToken) !== loadToken) return;
   player.status = 'playing';
+  setPhase('playing');
+  manualSourceLock = null;
   player.error = null;
   emitPlayer();
   recordPlaying(player.track);
@@ -996,12 +1069,15 @@ audio.addEventListener('playing', () => {
 audio.addEventListener('pause', () => {
   if (player.status === 'error' || player.status === 'loading' || audio.ended) return;
   player.status = 'paused';
+  setPhase('paused');
   emitPlayer();
 });
 
 audio.addEventListener('waiting', () => {
-  if (player.status === 'playing') {
-    player.status = 'loading';
+  if (audio.dataset.loadToken && Number(audio.dataset.loadToken) !== loadToken) return;
+  if (player.status === 'playing' || player.status === 'loading') {
+    if (player.status === 'playing') player.status = 'loading';
+    setPhase('buffering');
     emitPlayer();
   }
 });
@@ -1069,6 +1145,7 @@ function restoreQueue() {
     player.index = Math.max(0, Math.min(Number(data.index) || 0, queue.length - 1));
     player.track = queue[player.index];
     player.status = 'paused'; // 恢复不自动出声
+    setPhase('paused');
     player.duration = player.track.duration || 0;
     const pos = Number(data.position) || 0;
     player.position = player.duration > 0
@@ -1088,6 +1165,7 @@ function alignNativeState(ev) {
   if (Number.isFinite(ev.duration) && ev.duration > 0) player.duration = ev.duration;
   if (Number.isFinite(ev.position)) player.position = ev.position;
   player.status = ev.playing ? 'playing' : 'paused';
+  setPhase(ev.playing ? 'playing' : 'paused');
   player.error = null;
   restoredNeedsLoad = false;
   emitPlayer();

@@ -2,6 +2,7 @@ import { on } from '../core/bus.js';
 import {
   player, toggle, next, prev, seekRatio, setVolume, toggleMute, toggleShuffle, cycleRepeat,
   extrapolatedPosition, getSleepState, setSleepTimer, cancelSleepTimer, extendSleepTimer, setSpeed,
+  PHASE_LABELS, retryCurrent, manualCandidates, playManualSource,
 } from '../core/player.js';
 import { state, updateSettings } from '../core/state.js';
 import {
@@ -429,13 +430,51 @@ function setRangeFill(el) {
   el.style.setProperty('--fill', `${Math.max(0, Math.min(100, pct))}%`);
 }
 
+const LOADING_PHASES = new Set(['resolving', 'switching', 'buffering']);
 function playButtons() {
-  const playing = player.status === 'playing' || player.status === 'loading';
+  // 0.36：只有真实 playing 才显示暂停图标；取链/换源/缓冲显示加载态
+  const playing = player.phase === 'playing';
+  const loading = LOADING_PHASES.has(player.phase);
   document.querySelectorAll('.play-btn').forEach((btn) => {
-    btn.querySelector('.play-icon')?.toggleAttribute('hidden', playing);
+    btn.classList.toggle('is-loading', loading);
+    btn.querySelector('.play-icon')?.toggleAttribute('hidden', playing || loading);
     btn.querySelector('.pause-icon')?.toggleAttribute('hidden', !playing);
-    btn.setAttribute('aria-label', playing ? '暂停' : '播放');
+    btn.setAttribute('aria-label', loading ? (PHASE_LABELS[player.phase] || '加载中') : playing ? '暂停' : '播放');
   });
+}
+
+function renderPhase() {
+  const label = PHASE_LABELS[player.phase] || '';
+  const pb = $('pbPhase');
+  if (pb) {
+    // 迷你条只在非播放阶段显示，避免日常 clutter；失败显示原因摘要
+    const show = player.track && !['playing', 'idle'].includes(player.phase);
+    pb.hidden = !show;
+    pb.textContent = show
+      ? (player.phase === 'failed' && player.error ? `${label}：${player.error.reason || player.error.message}` : label)
+      : '';
+    pb.classList.toggle('is-failed', player.phase === 'failed');
+  }
+  const sp = $('sheetPhase');
+  if (sp) {
+    sp.hidden = !player.track || player.phase === 'idle';
+    sp.textContent = player.phase === 'failed' && player.error
+      ? `${label}：${player.error.reason || player.error.message}${player.error.action ? `。${player.error.action}` : ''}`
+      : label;
+    sp.classList.toggle('is-failed', player.phase === 'failed');
+  }
+  const failBox = $('sheetFail');
+  if (failBox) {
+    const failed = player.phase === 'failed' && player.track;
+    failBox.hidden = !failed;
+    if (failed) {
+      const alts = manualCandidates();
+      failBox.innerHTML = '<button type="button" class="fail-act" data-fail="retry">重试</button>' +
+        alts.map((a, i) => `<button type="button" class="fail-act" data-fail="alt" data-i="${i}">换${escapeHtml(sourceName(a.source))}源${a.access === 'preview' ? '（试听）' : ''}</button>`).join('');
+    } else {
+      failBox.innerHTML = '';
+    }
+  }
 }
 
 function renderState() {
@@ -491,6 +530,7 @@ function renderState() {
   refreshDailyButtons();
 
   playButtons();
+  renderPhase();
 
   const fav = t ? isFavorite(t) : false;
   $('pbFav').classList.toggle('is-fav', fav);
@@ -592,6 +632,15 @@ export function initPlayerbar() {
   wire('sheetRepeat', cycleRepeat);
   wire('muteBtn', toggleMute);
   wire('sheetSpeed', openSpeedModal);
+  $('sheetFail')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-fail]');
+    if (!btn) return;
+    if (btn.dataset.fail === 'retry') retryCurrent();
+    else {
+      const cand = manualCandidates()[Number(btn.dataset.i)];
+      if (cand) playManualSource(cand).catch(() => {});
+    }
+  });
   wire('lyricSettingsBtn', openLyricSettings);
   // 睡眠剩余时间每秒刷新（仅按钮文案，轻量）
   setInterval(refreshDailyButtons, 1000);
