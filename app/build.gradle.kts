@@ -12,8 +12,8 @@ android {
         // minSdk 26：Media3 与 WebViewAssetLoader 的舒适下限；ning 的 Find X9 Pro 远高于此。
         minSdk = 26
         targetSdk = 35
-        versionCode = 49
-        versionName = "0.34.1"
+        versionCode = 50
+        versionName = "0.35.0"
     }
 
     buildFeatures {
@@ -44,7 +44,8 @@ android {
     buildTypes {
         release {
             signingConfig = signingConfigs.getByName("release")
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
