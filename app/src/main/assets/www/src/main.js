@@ -387,6 +387,15 @@ async function handleAction(act, el) {
     case 'save-daily-rec':
       openSaveTracksToPlaylist(state.dailyRec.tracks, `每日推荐 ${localDateKey()}`);
       return;
+    case 'set-extra-source': {
+      const key = el.dataset.source === 'jamendo' ? 'jamendoEnabled'
+        : el.dataset.source === 'archive' ? 'archiveEnabled' : null;
+      if (!key) return;
+      updateSettings({ [key]: el.dataset.on === '1' });
+      toast(el.dataset.on === '1' ? '已开启该音源' : '已隐藏该音源', 'success');
+      render();
+      return;
+    }
     case 'set-local-recommend': {
       const on = el.dataset.on === '1';
       updateSettings({ localRecommendEnabled: on });
@@ -1311,8 +1320,18 @@ async function init() {
   });
 
   render();
+  // 0.31：首帧绘制完成（双 rAF）后通知原生收起启动 overlay；
+  // statsQuery 在 loadDailyRec 内同步走桥，延后到首帧之后不堵启动
+  try {
+    if (window.SonicNative?.isReducedMotion?.()) {
+      document.documentElement.dataset.reducedMotion = 'true';
+    }
+  } catch { /* 桥不可用时忽略 */ }
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    try { window.SonicNative?.onFirstContentReady?.(); } catch { /* 网页版无桥 */ }
+    setTimeout(() => loadDailyRec(), 0);
+  }));
   loadDiscover();
-  loadDailyRec();
 
   // 已授权过则自动扫描手机曲库（MediaStore）
   if (localMediaPermission() === 'granted') {

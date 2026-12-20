@@ -572,7 +572,7 @@ object PluginRuntime {
                         connectTimeout = minOf(timeoutMs, 10_000)
                         readTimeout = timeoutMs
                         instanceFollowRedirects = false
-                        setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) Sonic/0.13.0")
+                        setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) Aoi/${BuildConfig.VERSION_NAME}")
                         setRequestProperty("Accept-Encoding", "identity")
                     }
                     // 请求头过滤：Host/Content-Length 等由连接层管理；Authorization 不转发

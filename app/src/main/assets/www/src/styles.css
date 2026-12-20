@@ -1521,3 +1521,40 @@ button:active, .btn:active, .icon-btn:active, .pick-item:active, .chip:active {
 .rec-actions { display: inline-flex; gap: 6px; margin-left: auto; }
 .section-head { flex-wrap: wrap; }
 .section-head h2 { flex: none; }
+
+/* 0.31：安卓系统「移除动画」经桥透传 */
+html[data-reduced-motion="true"] *, html[data-reduced-motion="true"] *::before, html[data-reduced-motion="true"] *::after { animation: none !important; transition: none !important; }
+
+/* 0.31.1 账号与音源页紧凑化 */
+.source-chips{display:flex;flex-wrap:wrap;gap:7px}
+.source-chip{display:flex;align-items:center;gap:7px;padding:6px 9px 6px 6px;border:1px solid var(--line);border-radius:999px;background:var(--card-bg);max-width:100%}
+.sr-avatar.sm{width:26px;height:26px;border-radius:8px;font-size:12px}
+.sr-avatar.sm .dot{width:8px;height:8px;right:-2px;bottom:-2px}
+.sc-main{display:flex;flex-direction:column;line-height:1.15;min-width:0}
+.sc-name{font-size:12.5px;font-weight:650;white-space:nowrap}
+.sc-status{font-size:10.5px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:150px}
+details.fold{padding:0}
+details.fold>summary{display:flex;align-items:center;gap:10px;cursor:pointer;list-style:none;padding:14px 16px;font-weight:700}
+details.fold>summary::-webkit-details-marker{display:none}
+details.fold>summary::after{content:'›';margin-left:auto;color:var(--mute);transition:transform .15s}
+details.fold[open]>summary::after{transform:rotate(90deg)}
+details.fold>*:not(summary){margin-left:16px;margin-right:16px}
+details.fold>*:last-child{margin-bottom:14px}
+.fold-sub{font-size:12px;color:var(--mute);font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fold-sub.warn{color:var(--danger)}
+.health-list{display:flex;flex-direction:column}
+.health-row{padding:7px 2px;border-bottom:1px solid var(--line)}
+.health-row:last-child{border-bottom:none}
+.health-row .sr-main{flex-direction:column;align-items:flex-start;gap:0}
+.platform-row{gap:5px;padding:9px 2px}
+.platform-row .row-actions{display:flex;gap:7px;flex-wrap:wrap}
+.pr-note summary{cursor:pointer;font-size:12px;color:var(--mute);list-style:none}
+.pr-note summary::-webkit-details-marker{display:none}
+.pr-note .muted{margin:5px 0 0}
+.pr-note .pr-inputs{margin-top:7px}
+.compact-note{margin:2px 0 4px}
+.source-chip .sc-status{display:none}
+.source-chip.needs .sc-status{display:block}
+.fold-title{white-space:nowrap;flex:none}
+.pr-name{white-space:nowrap}
+.pr-state{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

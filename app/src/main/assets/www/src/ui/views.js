@@ -1,7 +1,7 @@
 import { escapeHtml, upgradeArtworkUrl } from '../core/utils.js';
 import { state } from '../core/state.js';
 import { player } from '../core/player.js';
-import { sourceList, localSource } from '../sources/index.js';
+import { sourceList, localSource, visibleSourceList, isSourceEnabled } from '../sources/index.js';
 import { platformSources } from '../sources/platform/config.js';
 import {
   pageHeader, trackRowHtml, emptyState, skeletonRows, sourceErrorsHtml, playlistCardHtml,
@@ -111,8 +111,8 @@ function sectionHead(title, extra = '') {
 
 function sourceRows() {
   return `
-    <div class="source-list">
-      ${sourceList.map((s) => {
+    <div class="source-chips">
+      ${visibleSourceList().map((s) => {
         const ready = s.isReady();
         const status = SOURCE_STATUS[s.id]?.() ?? (ready ? '可用' : '未就绪');
         let action = '';
@@ -130,12 +130,9 @@ function sourceRows() {
           action = '<button class="btn sm ghost" data-nav="settings/accounts">去配置</button>';
         }
         return `
-          <div class="source-row">
-            <span class="sr-avatar src-${escapeHtml(s.id)}">${escapeHtml(s.name.slice(0, 1))}<i class="dot ${ready ? 'on' : 'off'}"></i></span>
-            <span class="sr-main">
-              <span class="sr-name">${escapeHtml(s.name)}</span>
-              <span class="sr-status">${escapeHtml(status)}</span>
-            </span>
+          <div class="source-chip ${action || !ready ? 'needs' : ''}" title="${escapeHtml(s.name)}：${escapeHtml(status)}">
+            <span class="sr-avatar sm src-${escapeHtml(s.id)}">${escapeHtml(s.name.slice(0, 1))}<i class="dot ${ready ? 'on' : 'off'}"></i></span>
+            <span class="sc-main"><span class="sc-name">${escapeHtml(s.name)}</span><span class="sc-status">${escapeHtml(status)}</span></span>
             ${action ? `<span class="sr-action">${action}</span>` : ''}
           </div>`;
       }).join('')}
@@ -192,7 +189,7 @@ function filterChips(tracks) {
   const counts = new Map();
   tracks.forEach((t) => counts.set(t.source, (counts.get(t.source) || 0) + 1));
   const chips = [{ id: 'all', label: '全部', count: tracks.length }];
-  sourceList.forEach((s) => {
+  visibleSourceList().forEach((s) => {
     if (counts.has(s.id)) chips.push({ id: s.id, label: s.name, count: counts.get(s.id) });
   });
   return `<div class="chips">${chips.map((c) => `
@@ -209,7 +206,7 @@ export function searchView() {
     return {
       html: `
         ${pageHeader('搜索', '一次检索全部音源，结果按来源标注')}
-        ${emptyState('输入关键词开始搜索', '支持 Audius 公开曲库、Jamendo（需配置）、本地目录与内置 Demo',
+        ${emptyState('输入关键词开始搜索', '支持 QQ / 网易云 / 波点、Audius、本地目录与插件源',
           '<div class="suggest"><button class="chip" data-act="suggest" data-q="lofi">lofi</button><button class="chip" data-act="suggest" data-q="piano">piano</button><button class="chip" data-act="suggest" data-q="ambient">ambient</button></div>')}`,
       tracks: [],
     };
@@ -419,23 +416,27 @@ export function playlistView(id) {
 
 function healthSection() {
   const table = loadHealth();
-  const rows = sourceList.map((src) => {
+  const abnormal = [];
+  const rows = visibleSourceList().map((src) => {
     const sum = summarizeHealth(table[src.id]);
+    if (sum?.down) abnormal.push(src.name);
     const sub = src.noSearch
       ? '仅取链 · 搜索不适用'
       : (!sum ? '暂无数据'
         : `成功率 ${sum.rate}%（${sum.ok}/${sum.total}）· 平均 ${sum.avgMs}ms${sum.lastOkAt ? ` · 最近成功 ${new Date(sum.lastOkAt).toLocaleString('zh-CN')}` : ''}${sum.down ? ' · 疑似异常' : ''}${sum.lastError ? ` · 最近失败：${sum.lastError}` : ''}`);
-    return `<div class="source-row"><span class="sr-main"><span class="sr-name">${escapeHtml(src.name)}</span><span class="sr-status">${escapeHtml(sub)}</span></span></div>`;
+    return `<div class="health-row"><span class="sr-main"><span class="sr-name">${escapeHtml(src.name)}</span><span class="sr-status">${escapeHtml(sub)}</span></span></div>`;
   }).join('');
   const diags = loadDiagnostics().slice(-5).reverse();
   const diagRows = diags.length ? diags.map((d) => `
-    <div class="source-row"><span class="sr-main">
+    <div class="health-row"><span class="sr-main">
       <span class="sr-name">${escapeHtml(d.title || '未知曲目')} · ${escapeHtml(d.reason)}</span>
       <span class="sr-status">${escapeHtml(new Date(d.at).toLocaleString('zh-CN'))} · ${escapeHtml(d.source)} · ${escapeHtml(d.code)} · ${escapeHtml(d.action)}</span>
     </span></div>`).join('')
     : '<p class="muted">暂无播放故障记录</p>';
-  return `<section class="card"><h3>音源健康</h3><p class="muted">搜索/取链/播放的本地统计，自动换源搜索单独计数；不进备份、不上传。</p><div class="source-list">${rows}</div>
-    <h3>最近播放故障</h3><div class="source-list">${diagRows}</div></section>`;
+  const healthSummary = abnormal.length ? `${abnormal.length} 个疑似异常：${abnormal.join('、')}` : '全部正常';
+  return `<details class="card fold"><summary><span class="fold-title">音源健康</span><span class="fold-sub ${abnormal.length ? 'warn' : ''}">${escapeHtml(healthSummary)}</span></summary>
+    <p class="muted">搜索/取链/播放的本地统计，自动换源搜索单独计数；不进备份、不上传。</p><div class="health-list">${rows}</div>
+    <h3>最近播放故障</h3><div class="health-list">${diagRows}</div></details>`;
 }
 
 function platformSection() {
@@ -454,7 +455,7 @@ function platformSection() {
           <button type="button" class="btn sm" data-act="netease-login">${st.loggedIn ? '重新登录' : '登录网易云'}</button>
           ${st.loggedIn ? '<button type="button" class="btn sm ghost danger" data-act="netease-logout">退出登录</button>' : ''}
         </div>
-        <p class="muted">未登录可搜索与播放免费曲；登录后按账号权益音质。凭证加密保存在本机（Android Keystore），不上传、不进浏览器存储。</p>
+        <details class="pr-note"><summary>说明</summary><p class="muted">未登录可搜索与播放免费曲；登录后按账号权益音质。凭证加密保存在本机（Android Keystore），不上传、不进浏览器存储。</p></details>
       </div>`;
     }
     if (p.id === 'qqmusic' && isNativeShell) {
@@ -471,7 +472,7 @@ function platformSection() {
           <button type="button" class="btn sm" data-act="qq-login">${st.loggedIn ? '重新登录' : '登录 QQ 音乐'}</button>
           ${st.loggedIn ? '<button type="button" class="btn sm ghost danger" data-act="qq-logout">退出登录</button>' : ''}
         </div>
-        <p class="muted">登录凭证加密保存在本机（Android Keystore），不上传、不进浏览器存储。只播放你账号权益内的内容。</p>
+        <details class="pr-note"><summary>说明</summary><p class="muted">登录凭证加密保存在本机（Android Keystore），不上传、不进浏览器存储。只播放你账号权益内的内容。</p></details>
       </div>`;
     }
     if (p.id === 'bodian' && isNativeShell) {
@@ -488,7 +489,7 @@ function platformSection() {
           <button type="button" class="btn sm" data-act="bodian-login">${st.loggedIn ? '重新扫码登录' : '扫码登录波点'}</button>
           ${st.loggedIn ? '<button type="button" class="btn sm ghost danger" data-act="bodian-logout">退出登录</button>' : ''}
         </div>
-        <p class="muted">未登录可搜索与播放免费曲、取歌词；扫码登录后付费曲按账号权益播放（无权益仍不冒充完整曲）。本机无法自扫，可用另一台设备扫，或保存二维码后在波点 App 内从相册扫码。凭证加密保存在本机（Android Keystore）。</p>
+        <details class="pr-note"><summary>说明</summary><p class="muted">未登录可搜索与播放免费曲、取歌词；扫码登录后付费曲按账号权益播放（无权益仍不冒充完整曲）。本机无法自扫，可用另一台设备扫，或保存二维码后在波点 App 内从相册扫码。凭证加密保存在本机（Android Keystore）。</p></details>
       </div>`;
     }
     const creds = state.settings.platform?.[p.id] || {};
@@ -502,18 +503,19 @@ function platformSection() {
           <button type="button" class="btn sm ghost pr-test" data-act="test-platform" data-platform="${p.id}" ${ready ? '' : 'disabled'}>测试连接</button>
           <a class="pr-doc" href="${escapeHtml(p.docUrl)}" target="_blank" rel="noopener noreferrer">开放平台</a>
         </div>
+        <details class="pr-note" ${ready ? '' : ''}><summary>${ready ? '修改配置' : '填写配置'}</summary>
         <div class="pr-inputs">
           <input name="apiBase" type="url" placeholder="API Base（合作方提供）" value="${escapeHtml(creds.apiBase || '')}" autocomplete="off">
           <input name="token" type="password" placeholder="Access Token" value="${escapeHtml(creds.token || '')}" autocomplete="off">
           <button class="btn sm" type="submit">保存</button>
-        </div>
+        </div></details>
       </form>`;
   }).join('');
 
   return `
     <section class="card">
       <h3>平台账号接入</h3>
-      <p class="muted">用于接入你已授权获得的官方开放平台接口：填写 API Base 与访问令牌后，该平台会参与搜索。未配置的平台自动跳过，不影响其它音源。</p>
+      <p class="muted compact-note">凭证加密存本机；未配置的平台自动跳过。</p>
       <div class="platform-list">${rows}</div>
     </section>`;
 }
@@ -700,16 +702,33 @@ function subPage(title, subtitle, bodyHtml) {
   };
 }
 
-function jamendoSection() {
+function extraSourceRow(id, name, desc) {
+  const on = isSourceEnabled(id);
   return `
-    <section class="card">
-      <h3>Jamendo 音源</h3>
-      <p class="muted">前往 devportal.jamendo.com 免费注册应用即可获得 client_id，用于检索 CC 授权音乐。</p>
+    <div class="theme-row">
+      <div class="tr-main"><h3>${name}</h3><p class="muted">${desc}</p></div>
+      <div class="seg" role="group" aria-label="${name}">
+        <button type="button" class="${on ? 'on' : ''}" data-act="set-extra-source" data-source="${id}" data-on="1">开</button>
+        <button type="button" class="${on ? '' : 'on'}" data-act="set-extra-source" data-source="${id}" data-on="0">关</button>
+      </div>
+    </div>`;
+}
+
+function jamendoSection() {
+  const configured = Boolean(state.settings.jamendoClientId);
+  const anyOn = isSourceEnabled('jamendo') || isSourceEnabled('archive');
+  return `
+    <details class="card fold">
+      <summary><span class="fold-title">更多音源</span><span class="fold-sub">${anyOn ? 'Jamendo / Archive 已开启' : 'Jamendo / Archive 已隐藏'}</span></summary>
+      <p class="muted">这两个源默认隐藏、不参与聚合搜索；需要时在这里开回。</p>
+      ${extraSourceRow('jamendo', 'Jamendo', 'CC 授权独立曲库，需免费 client_id')}
+      ${extraSourceRow('archive', 'Internet Archive', '公版录音与现场实录，部分网络下较慢')}
+      <p class="muted">Jamendo client_id${configured ? '（已配置）' : ''}：前往 devportal.jamendo.com 免费注册应用即可获得。</p>
       <form data-form="jamendo" class="inline-form">
         <input id="jamendoIdInput" type="text" placeholder="填写 client_id" value="${escapeHtml(state.settings.jamendoClientId)}" autocomplete="off">
         <button class="btn" type="submit">保存</button>
       </form>
-    </section>`;
+    </details>`;
 }
 
 function sleepStatusSafe() {

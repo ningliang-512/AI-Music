@@ -717,7 +717,7 @@ object PluginStore {
                 connectTimeout = 10_000
                 readTimeout = 15_000
                 instanceFollowRedirects = false
-                setRequestProperty("User-Agent", "Sonic/0.13.0 (plugin import)")
+                setRequestProperty("User-Agent", "Aoi/${BuildConfig.VERSION_NAME} (plugin import)")
             }
             try {
                 val status = conn.responseCode

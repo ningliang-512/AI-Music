@@ -67,7 +67,7 @@ object UpdateManager {
             val c = u.openConnection() as HttpURLConnection
             c.instanceFollowRedirects = false
             c.connectTimeout = 10000; c.readTimeout = 30000
-            c.setRequestProperty("User-Agent", "Sonic/${BuildConfig.VERSION_NAME} (update check)")
+            c.setRequestProperty("User-Agent", "Aoi/${BuildConfig.VERSION_NAME} (update check)")
             c.setRequestProperty("Accept", "application/vnd.github+json")
             if (rangeFrom > 0) c.setRequestProperty("Range", "bytes=$rangeFrom-")
             val code = c.responseCode

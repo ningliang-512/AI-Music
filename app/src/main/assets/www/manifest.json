@@ -1,0 +1,16 @@
+{
+  "name": "Aoi",
+  "short_name": "Aoi",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#f6f6f4",
+  "theme_color": "#a9dcff",
+  "icons": [
+    {
+      "src": "./assets/icon.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

@@ -18,7 +18,7 @@ const SETTINGS_WHITELIST = [
   'theme', 'volume', 'muted', 'shuffle', 'repeat', 'autoFallback',
   'qualityTier', 'playbackSpeed', 'lyricFontIndex', 'lyricOffsetMs',
   'lyricBilingual', 'lyricOffsets', 'loudnessEnabled', 'loudnessStrength',
-  'localRecommendEnabled',
+  'localRecommendEnabled', 'jamendoEnabled', 'archiveEnabled',
 ];
 
 const TRACK_WHITELIST = [

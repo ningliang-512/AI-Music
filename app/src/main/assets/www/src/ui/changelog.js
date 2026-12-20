@@ -4,9 +4,25 @@
  * { version, date, added?: [], improved?: [], fixed?: [] }，每条一句话人话要点。
  * APP_VERSION 须与 app/build.gradle.kts 的 versionName 同步。
  */
-export const APP_VERSION = '0.30.2';
+export const APP_VERSION = '0.31.2';
 
 export const CHANGELOG = [
+  {
+    version: '0.31.2',
+    date: '2026-12-20',
+    improved: ['Jamendo 与 Internet Archive 默认隐藏，不再参与聚合搜索、状态与健康展示（历史曲目仍可播放）；需要时在「我的→账号与音源→更多音源」开回'],
+  },
+  {
+    version: '0.31.1',
+    date: '2026-12-20',
+    improved: ['账号与音源页变紧凑：音源状态改小图标条，音源健康与 Jamendo/酷我配置默认折叠（异常会直接标出），平台账号改紧凑行，功能不变'],
+  },
+  {
+    version: '0.31.0',
+    date: '2026-12-20',
+    added: ['启动页：冷启动显示 Aoi 图标与名称，首屏就绪后淡出；深色主题不再闪白屏'],
+    improved: ['启动更快：通知权限、缓存清理与每日推荐统计延后到首屏之后；系统「移除动画」时启动与界面动画同步关闭'],
+  },
   {
     version: '0.30.2',
     date: '2026-12-20',

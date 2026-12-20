@@ -83,6 +83,12 @@ class MainActivity : Activity() {
     @Volatile private var cachedSpeed = 1f
     @Volatile private var cachedSpeedSupported: Boolean? = null
     private var audioDeviceCallback: AudioDeviceCallback? = null
+    // 0.31 启动体验：原生 overlay + 首屏就绪信号
+    private var splashOverlay: android.view.View? = null
+    private var splashShownAtMs = 0L
+    @Volatile private var firstContentReady = false
+    private var splashDismissed = false
+    private var notificationPermissionRequested = false
 
     private val timeTicker = object : Runnable {
         override fun run() {
@@ -98,26 +104,109 @@ class MainActivity : Activity() {
         }
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
+    private fun isReducedMotion(): Boolean = try {
+        android.provider.Settings.Global.getFloat(
+            contentResolver,
+            android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f
+        ) == 0f
+    } catch (e: Exception) { false }
 
+    private fun requestNotificationPermissionIfNeeded() {
+        if (notificationPermissionRequested || activityDestroyed) return
+        notificationPermissionRequested = true
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
         ) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         }
+    }
+
+    private fun dismissSplash(force: Boolean = false) {
+        if (splashDismissed) return
+        val overlay = splashOverlay
+        if (overlay == null) {
+            splashDismissed = true
+            requestNotificationPermissionIfNeeded()
+            return
+        }
+        val elapsed = android.os.SystemClock.elapsedRealtime() - splashShownAtMs
+        if (!force && elapsed < SPLASH_MIN_MS) {
+            handler.postDelayed({ dismissSplash(false) }, SPLASH_MIN_MS - elapsed)
+            return
+        }
+        splashDismissed = true
+        splashOverlay = null
+        val finish = {
+            (overlay.parent as? android.view.ViewGroup)?.removeView(overlay)
+            requestNotificationPermissionIfNeeded()
+        }
+        if (isReducedMotion()) finish()
+        else overlay.animate().alpha(0f).setDuration(220).withEndAction(finish).start()
+    }
+
+    private fun buildSplashOverlay(dark: Boolean): android.view.View {
+        val density = resources.displayMetrics.density
+        fun dp(v: Int) = (v * density).toInt()
+        val bg = if (dark) DARK_BG else LIGHT_BG
+        val fg = if (dark) android.graphics.Color.rgb(242, 244, 244)
+            else android.graphics.Color.rgb(22, 24, 26)
+        val muted = if (dark) android.graphics.Color.rgb(167, 173, 176)
+            else android.graphics.Color.rgb(85, 90, 94)
+        val column = android.widget.LinearLayout(this).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+            gravity = android.view.Gravity.CENTER
+        }
+        column.addView(android.widget.ImageView(this).apply {
+            setImageResource(R.mipmap.ic_launcher)
+            contentDescription = "Aoi"
+        }, android.widget.LinearLayout.LayoutParams(dp(104), dp(104)))
+        column.addView(android.widget.TextView(this).apply {
+            text = "Aoi"
+            textSize = 30f
+            setTextColor(fg)
+            typeface = android.graphics.Typeface.create(
+                android.graphics.Typeface.DEFAULT, android.graphics.Typeface.BOLD)
+            gravity = android.view.Gravity.CENTER
+        }, android.widget.LinearLayout.LayoutParams(
+            android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+            android.widget.LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(18) })
+        column.addView(android.widget.TextView(this).apply {
+            text = "多音源音乐播放器"
+            textSize = 14f
+            setTextColor(muted)
+            gravity = android.view.Gravity.CENTER
+        }, android.widget.LinearLayout.LayoutParams(
+            android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+            android.widget.LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
+        return android.widget.FrameLayout(this).apply {
+            setBackgroundColor(bg)
+            isClickable = true
+            addView(column, android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                android.view.Gravity.CENTER))
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
 
         val assetLoader = WebViewAssetLoader.Builder()
             .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
             .build()
 
-        webView = WebView(this)
+        val shellPrefs = getSharedPreferences("sonic_shell", MODE_PRIVATE)
+        val darkTheme = shellPrefs.getBoolean("theme_dark", false)
+        val themeBg = if (darkTheme) DARK_BG else LIGHT_BG
+        window.statusBarColor = themeBg
+        window.navigationBarColor = themeBg
+        webView = WebView(this).apply { setBackgroundColor(themeBg) }
         // 系统栏 inset：内容不再钻到状态栏/导航栏底下（浅色主题下尤其明显）
         val root = android.widget.FrameLayout(this).apply {
-            // 默认浅色；JS 恢复主题后经 setTheme 桥同步
-            setBackgroundColor(android.graphics.Color.WHITE)
+            // 0.31：首帧即用原生持久化主题色，消除深色冷启动白屏
+            setBackgroundColor(themeBg)
         }
         rootLayout = root
         root.addView(
@@ -127,6 +216,25 @@ class MainActivity : Activity() {
                 android.widget.FrameLayout.LayoutParams.MATCH_PARENT
             )
         )
+        if (savedInstanceState == null && !splashShownInProcess) {
+            splashShownInProcess = true
+            splashShownAtMs = android.os.SystemClock.elapsedRealtime()
+            val overlay = buildSplashOverlay(darkTheme)
+            splashOverlay = overlay
+            root.addView(overlay, android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT))
+            handler.postDelayed({
+                if (!firstContentReady && !activityDestroyed) {
+                    android.widget.Toast.makeText(
+                        this, "加载较慢，已进入 Aoi", android.widget.Toast.LENGTH_SHORT).show()
+                }
+                dismissSplash(force = true)
+            }, SPLASH_TIMEOUT_MS)
+        } else {
+            splashDismissed = true
+            handler.post { requestNotificationPermissionIfNeeded() }
+        }
         root.setOnApplyWindowInsetsListener { view, insets ->
             if (android.os.Build.VERSION.SDK_INT >= 30) {
                 val bars = insets.getInsets(
@@ -219,6 +327,21 @@ class MainActivity : Activity() {
                 return assetLoader.shouldInterceptRequest(url)
             }
 
+            override fun onReceivedError(
+                view: WebView,
+                request: WebResourceRequest,
+                error: android.webkit.WebResourceError
+            ) {
+                if (request.isForMainFrame) {
+                    runOnUiThread {
+                        android.widget.Toast.makeText(
+                            this@MainActivity, "页面加载失败，请重试",
+                            android.widget.Toast.LENGTH_SHORT).show()
+                        dismissSplash(force = true)
+                    }
+                }
+            }
+
             override fun shouldOverrideUrlLoading(
                 view: WebView,
                 request: WebResourceRequest
@@ -263,17 +386,14 @@ class MainActivity : Activity() {
         // 预置可信插件：按清单哈希校验后安装（已装跳过），默认启用
         Thread { PluginStore.installPresets(this) }.start()
 
-        // 版本升级后清 WebView 缓存，避免旧版 CSS/JS 被 LOAD_DEFAULT 缓存住
-        val prefs = getSharedPreferences("sonic_shell", MODE_PRIVATE)
-        // 用 lastUpdateTime：同 versionCode 覆盖装机（开发迭代）也清缓存
+        // 版本升级后清 WebView 缓存，避免旧版 CSS/JS 被 LOAD_DEFAULT 缓存住。
+        // 0.31：clearCache 须在 UI 线程，延后到 onCreate 之后、loadUrl 之前执行，
+        // 启动 overlay 覆盖这段时间，不阻塞首帧。
+        val prefs = shellPrefs
         val versionCode = try {
             packageManager.getPackageInfo(packageName, 0).lastUpdateTime
         } catch (e: Exception) { 0L }
-        if (prefs.getLong("cache_version", 0L) != versionCode) {
-            webView.clearCache(true)
-            prefs.edit().putLong("cache_version", versionCode).apply()
-            Log.i(TAG, "webview cache cleared for version $versionCode")
-        }
+        val cacheStale = prefs.getLong("cache_version", 0L) != versionCode
 
         webView.addJavascriptInterface(SonicBridge(), "SonicNative")
         UpdateManager.listener = { json ->
@@ -282,7 +402,15 @@ class MainActivity : Activity() {
                     "window.__sonicUpdateEvent && window.__sonicUpdateEvent(" + JSONObject.quote(json.toString()) + ")", null)
             }
         }
-        webView.loadUrl("https://appassets.androidplatform.net/assets/www/index.html")
+        handler.post {
+            if (activityDestroyed) return@post
+            if (cacheStale) {
+                webView.clearCache(true)
+                prefs.edit().putLong("cache_version", versionCode).apply()
+                Log.i(TAG, "webview cache cleared for version $versionCode")
+            }
+            webView.loadUrl("https://appassets.androidplatform.net/assets/www/index.html")
+        }
 
         connectController()
         PlaybackService.commandListener = { command ->
@@ -631,11 +759,23 @@ class MainActivity : Activity() {
         }
 
         /** 深浅色同步到系统栏：浅色白底黑图标，深色黑底白图标。 */
+                @JavascriptInterface
+        fun onFirstContentReady() {
+            if (firstContentReady) return
+            firstContentReady = true
+            runOnUiThread { dismissSplash(false) }
+        }
+
+        @JavascriptInterface
+        fun isReducedMotion(): Boolean = this@MainActivity.isReducedMotion()
+
         @JavascriptInterface
         fun setTheme(dark: Boolean) {
+            // 0.31：持久化到原生，下次冷启动首帧即选对启动页/根背景色
+            getSharedPreferences("sonic_shell", MODE_PRIVATE)
+                .edit().putBoolean("theme_dark", dark).apply()
             runOnUiThread {
-                val bg = if (dark) android.graphics.Color.BLACK
-                else android.graphics.Color.WHITE
+                val bg = if (dark) DARK_BG else LIGHT_BG
                 window.statusBarColor = bg
                 window.navigationBarColor = bg
                 val controller = androidx.core.view.WindowCompat
@@ -1470,5 +1610,10 @@ class MainActivity : Activity() {
         private const val REQ_BACKUP_EXPORT = 1005
         private const val REQ_BACKUP_IMPORT = 1006
         private const val BACKUP_MAX_BYTES = 10 * 1024 * 1024
+        @Volatile private var splashShownInProcess = false
+        private const val SPLASH_MIN_MS = 600L
+        private const val SPLASH_TIMEOUT_MS = 4000L
+        private val LIGHT_BG = android.graphics.Color.rgb(246, 246, 244)
+        private val DARK_BG = android.graphics.Color.rgb(11, 13, 14)
     }
 }

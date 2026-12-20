@@ -11,6 +11,8 @@ const defaultPlatform = {
 const defaultSettings = {
   theme: 'light',
   jamendoClientId: '',
+  jamendoEnabled: false, // 0.31.2 默认隐藏（CC 曲库与日常听歌不匹配），账号页可开回
+  archiveEnabled: false, // 0.31.2 默认隐藏（公版录音、当前网络不可达），账号页可开回
   volume: 0.8,
   muted: false,
   shuffle: false,

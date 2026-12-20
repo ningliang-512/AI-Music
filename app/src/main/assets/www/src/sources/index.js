@@ -8,6 +8,7 @@ import { platformSources } from './platform/config.js';
 import { AppError, dedupeKey, isAbortError, trackKey } from '../core/utils.js';
 import { rankTracks } from './rank.js';
 import { recordHealth } from '../core/source-health.js';
+import { state } from '../core/state.js';
 
 /** 音源注册表：新增音源只需在此登记 */
 export const sourceList = [
@@ -19,6 +20,18 @@ export const sourceList = [
   ...platformSources,
   demoSource,
 ];
+
+/* 0.31.2：Jamendo / Archive 默认隐藏（设置可开回）。隐藏只影响聚合搜索、
+ * 发现推荐、自动换源与状态/健康展示；getSource 不过滤，历史/歌单里的
+ * 旧曲目仍可取链播放。 */
+const TOGGLEABLE = { jamendo: 'jamendoEnabled', archive: 'archiveEnabled' };
+export function isSourceEnabled(id) {
+  const key = TOGGLEABLE[id];
+  return !key || state.settings[key] === true;
+}
+export function visibleSourceList() {
+  return sourceList.filter((s) => isSourceEnabled(s.id));
+}
 
 /** 按 id 查找音源：直接查 sourceList，保证后导入的自定义源也能命中 */
 export function getSource(id) {
@@ -69,7 +82,7 @@ export function dedupe(tracks) {
  * @returns {Promise<{tracks: import('./base.js').Track[], errors: {source:string,code:string,message:string}[]}>}
  */
 export async function searchAll(query, { sourceIds, limit = 20, signal, onPartial } = {}) {
-  const targets = sourceList.filter((s) => !s.noSearch && (!sourceIds || sourceIds.includes(s.id)));
+  const targets = sourceList.filter((s) => isSourceEnabled(s.id) && !s.noSearch && (!sourceIds || sourceIds.includes(s.id)));
   if (!targets.length) return { tracks: [], errors: [] };
 
   const errors = [];
@@ -125,7 +138,7 @@ export async function searchAll(query, { sourceIds, limit = 20, signal, onPartia
 /** 发现页聚合推荐，失败静默降级 */
 export async function featuredAll({ signal, limit = 12 } = {}) {
   const tasks = sourceList
-    .filter((s) => typeof s.featured === 'function' && (!s.requiresAuth || s.isReady()))
+    .filter((s) => isSourceEnabled(s.id) && typeof s.featured === 'function' && (!s.requiresAuth || s.isReady()))
     .map(async (src) => {
       const tracks = await src.featured({ signal, limit });
       return { tracks: tracks ?? [] };
@@ -210,7 +223,8 @@ export async function findFallbackTracks(track, excludeSourceIds = new Set()) {
   const artistFirst = String(track.artist || '').split(/[/、,&]/)[0].trim();
   const query = `${titleCore} ${artistFirst}`.trim();
   const targets = sourceList.filter((s) =>
-    !excludeSourceIds.has(s.id)
+    isSourceEnabled(s.id)
+    && !excludeSourceIds.has(s.id)
     && s.id !== 'demo' && s.id !== 'itunes' // 试听源不冒充完整版
     && (!s.requiresAuth || s.isReady()));
   const notes = [];
