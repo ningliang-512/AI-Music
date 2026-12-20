@@ -10,6 +10,7 @@ import { addHistory, replaceHistory } from './library.js';
 import { createPlaySession, statsBegin, statsUpdateTrack } from './stats.js';
 import { recordHealth } from './source-health.js';
 import { guidanceFor, recordDiagnostic } from './playback-diagnostics.js';
+import { validateAudioIntegrity } from './audio-validation.js';
 import {
   normalizeSpeed, extrapolatePosition, sleepStopsAtTrackEnd,
 } from './daily.js';
@@ -201,7 +202,10 @@ if (nativeBridge) {
     if (ev.type === 'route') { emit('audio:route', ev); return; } // 0.16 输出路由变化（诊断页实时刷新）
     if (ev.seq && ev.seq < nativeSeq) return; // 过期 load 的事件，丢弃
     if (!player.track) return;
-    if (Number.isFinite(ev.duration) && ev.duration > 0) player.duration = ev.duration;
+    if (Number.isFinite(ev.duration) && ev.duration > 0) {
+      player.duration = ev.duration;
+      maybeValidateIntegrity(ev.duration, false);
+    }
     if (Number.isFinite(ev.position)) {
       player.position = ev.position;
       calibratePosition(ev.position); // 0.20 事件校准插值锚点
@@ -236,6 +240,7 @@ if (nativeBridge) {
         emitPlayer();
         break;
       case 'ended':
+        if (maybeValidateIntegrity(player.duration, true)) break;
         // 0.20 P0-1 双保险：睡眠停止命中时不自动切歌、不单曲重播
         if (sleepShouldStopAtEnd()) {
           player.status = 'paused';
@@ -290,6 +295,48 @@ if (nativeBridge) {
 }
 
 let loadToken = 0;
+/* 0.34 取链完整性校验：实际时长到达后判定，一次性标记防重复换源；
+ * 确认试听/截断才进 handleLoadFailure 自动换源，可疑/码率只记录。 */
+const integrityChecked = new Set();
+function maybeValidateIntegrity(actualDuration, ended) {
+  const track = player.track;
+  if (!track || !(actualDuration > 0)) return false;
+  const key = `${loadToken}:${track.id}:${ended ? 'ended' : 'play'}`;
+  if (integrityChecked.has(key)) return false;
+  integrityChecked.add(key);
+  if (integrityChecked.size > 64) integrityChecked.clear();
+  let bitrateKbps = 0;
+  try {
+    const fmt = JSON.parse(nativeBridge?.audioDiagnostics?.() || '{}').format || {};
+    if (fmt.bitrate > 0) bitrateKbps = Math.round(fmt.bitrate / 1000);
+  } catch { /* 读不到码率按未知，不误判 */ }
+  const r = validateAudioIntegrity({
+    expectedDuration: track.duration || 0,
+    actualDuration,
+    access: track.access || null,
+    source: track.source || '',
+    qualityLabel: player.quality || track.qualityLabel || '',
+    bitrateKbps,
+    ended,
+  });
+  if (r.status === 'VALID') {
+    recordHealth({ source: track.source, stage: 'integrity', ok: true });
+    return false;
+  }
+  if (r.status === 'UNKNOWN' || r.status === 'EXEMPT') return false;
+  recordHealth({
+    source: track.source, stage: 'integrity', ok: false,
+    error: `${r.code} expected=${Math.round(r.expectedDuration)}s actual=${Math.round(r.actualDuration)}s`,
+  });
+  recordDiagnostic({
+    code: r.code, source: track.source, title: track.title, artist: track.artist,
+    message: `预期 ${Math.round(r.expectedDuration)}s，实际 ${Math.round(r.actualDuration)}s`,
+  });
+  if (!r.shouldFallback) return false;
+  const err = new AppError(r.code, r.status === 'TRUNCATED' ? '音频内容提前截断' : '检测到试听片段', { retriable: true });
+  handleLoadFailure(track, err).catch(() => fail(err));
+  return true;
+}
 let recordedTrackId = null;
 /* 0.23 逻辑播放会话：出声 begin 新事件，换源 update 沿用（不双计数）。
  * recordedTrackId 仍管历史去重；删当前曲历史后它保持不变，暂停/恢复
@@ -928,6 +975,7 @@ audio.addEventListener('loadedmetadata', () => {
   if (Number.isFinite(audio.duration)) {
     player.duration = audio.duration;
     emitPlayer();
+    maybeValidateIntegrity(audio.duration, false);
   }
 });
 
@@ -959,6 +1007,7 @@ audio.addEventListener('waiting', () => {
 });
 
 audio.addEventListener('ended', () => {
+  if (maybeValidateIntegrity(player.duration, true)) return;
   next({ auto: true }).catch(fail);
 });
 

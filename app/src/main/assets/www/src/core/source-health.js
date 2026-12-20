@@ -34,7 +34,10 @@ export function recordHealthEvent(table, { source, stage, ok, ms = 0, error = ''
 export function summarizeHealth(entry) {
   if (!entry) return null;
   let ok = 0; let fail = 0; let totalMs = 0; let lastOkAt = 0; let lastError = ''; let lastFailAt = 0;
-  for (const st of Object.values(entry)) {
+  // 0.34：完整性校验独立计数，不混入取链/播放成功率。
+  const integrity = entry.integrity || {};
+  for (const [stage, st] of Object.entries(entry)) {
+    if (stage === 'integrity') continue;
     ok += st.ok || 0; fail += st.fail || 0; totalMs += st.totalMs || 0;
     lastOkAt = Math.max(lastOkAt, st.lastOkAt || 0);
     if ((st.lastFailAt || 0) > lastFailAt) { lastFailAt = st.lastFailAt; lastError = st.lastError || ''; }
@@ -47,6 +50,8 @@ export function summarizeHealth(entry) {
     avgMs: totalMs ? Math.round(totalMs / total) : 0,
     lastOkAt, lastFailAt, lastError,
     down: fail >= 3 && lastFailAt > lastOkAt,
+    integrityOk: integrity.ok || 0,
+    integrityFail: integrity.fail || 0,
   };
 }
 
