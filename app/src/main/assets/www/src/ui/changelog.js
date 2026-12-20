@@ -4,9 +4,14 @@
  * { version, date, added?: [], improved?: [], fixed?: [] }，每条一句话人话要点。
  * APP_VERSION 须与 app/build.gradle.kts 的 versionName 同步。
  */
-export const APP_VERSION = '0.33.0';
+export const APP_VERSION = '0.33.1';
 
 export const CHANGELOG = [
+  {
+    version: '0.33.1',
+    date: '2026-12-20',
+    improved: ['构建与安全收紧：Gradle 改用官方下载源、JDK 文档与实际对齐（17）；酷我接口升级 HTTPS，全局明文流量例外撤销'],
+  },
   {
     version: '0.33.0',
     date: '2026-12-20',

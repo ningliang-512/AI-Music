@@ -1,7 +1,7 @@
 # AI-Music (Aoi)
 
 安卓多音源音乐播放器：Kotlin 原生壳 + WebView UI + Media3 原生播放，
-手机独立运行，不依赖电脑代理。当前版本 0.33.0。
+手机独立运行，不依赖电脑代理。当前版本 0.33.1。
 
 ## 功能
 
@@ -17,7 +17,7 @@
 
 ## 构建
 
-需要 JDK 21 与 Android SDK（compileSdk 35，minSdk 26）。
+需要 JDK 17 与 Android SDK（compileSdk 35，minSdk 26）。
 
 ```bash
 ./gradlew assembleDebug

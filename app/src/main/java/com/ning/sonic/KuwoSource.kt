@@ -207,7 +207,7 @@ object KuwoSource {
         val query = params.entries.joinToString("&") {
             "${URLEncoder.encode(it.key, "UTF-8")}=${URLEncoder.encode(it.value, "UTF-8")}"
         }
-        val urlStr = "http://$host$path" + if (query.isNotEmpty()) "?$query" else ""
+        val urlStr = "https://$host$path" + if (query.isNotEmpty()) "?$query" else ""
         val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
             connectTimeout = 10_000
             readTimeout = 10_000
