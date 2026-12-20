@@ -22,5 +22,7 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+      - name: Android Lint
+        run: ./gradlew lintDebug
       - name: Assemble debug
         run: ./gradlew assembleDebug

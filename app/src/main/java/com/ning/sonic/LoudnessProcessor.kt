@@ -1,3 +1,5 @@
+@file:OptIn(androidx.media3.common.util.UnstableApi::class)
+
 package com.ning.sonic
 
 import android.content.ContentValues
@@ -8,6 +10,7 @@ import android.util.Log
 import androidx.media3.common.C
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.BaseAudioProcessor
+import androidx.media3.common.util.UnstableApi
 import org.json.JSONObject
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -144,7 +147,8 @@ class LoudnessProcessor(context: Context) : BaseAudioProcessor() {
     }
 
     override fun isActive(): Boolean =
-        enabled && sampleRate > 0 && inputAudioFormat.encoding == C.ENCODING_PCM_16BIT
+        super.isActive() && enabled && sampleRate > 0 &&
+            inputAudioFormat.encoding == C.ENCODING_PCM_16BIT
 
     override fun onFlush() {
         // seek/切歌 discontinuity：帧基准由 pendingBaseMs 给出，覆盖区间保留（去重）

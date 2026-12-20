@@ -12,8 +12,8 @@ android {
         // minSdk 26：Media3 与 WebViewAssetLoader 的舒适下限；ning 的 Find X9 Pro 远高于此。
         minSdk = 26
         targetSdk = 35
-        versionCode = 48
-        versionName = "0.34.0"
+        versionCode = 49
+        versionName = "0.34.1"
     }
 
     buildFeatures {
@@ -50,6 +50,13 @@ android {
                 "proguard-rules.pro"
             )
         }
+    }
+
+    lint {
+        // Media3 1.5.1 已锁定，UnstableApi 使用面在 PlaybackService/MainActivity/
+        // LoudnessProcessor 且已加 @file:OptIn；当前 Lint 不识别 Kotlin OptIn，
+        // 只禁用这一项检查，其余 Lint 规则全部保持生效（CI 门禁）。
+        disable += "UnsafeOptInUsageError"
     }
 
     compileOptions {
