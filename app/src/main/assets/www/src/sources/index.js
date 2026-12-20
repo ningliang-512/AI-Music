@@ -7,7 +7,7 @@ import { jamendoSource } from './jamendo.js';
 import { platformSources } from './platform/config.js';
 import { AppError, dedupeKey, isAbortError, trackKey } from '../core/utils.js';
 import { rankTracks } from './rank.js';
-import { recordHealth } from '../core/source-health.js';
+import { recordHealth, loadHealth, sortByHealth } from '../core/source-health.js';
 import { state } from '../core/state.js';
 
 /** 音源注册表：新增音源只需在此登记 */
@@ -276,6 +276,7 @@ export async function findFallbackTracks(track, excludeSourceIds = new Set()) {
       notes.push({ source: src.id, message: err?.message || '搜索失败' });
     }
   }));
-  found.sort((a, b) => a.priority - b.priority || b.score - a.score);
+  const sorted = sortByHealth(found, loadHealth()); // 0.37 健康调度快照
+  found.length = 0; found.push(...sorted);
   return { candidates: found.map((f) => f.track), notes };
 }

@@ -8,7 +8,7 @@ import { state, updateSettings } from './state.js';
 import { normalizeTier, effectiveCap, maxDowngradeRetries } from './quality.js';
 import { addHistory, replaceHistory } from './library.js';
 import { createPlaySession, statsBegin, statsUpdateTrack } from './stats.js';
-import { recordHealth } from './source-health.js';
+import { recordHealth, loadHealth, sortByHealth } from './source-health.js';
 import { guidanceFor, recordDiagnostic } from './playback-diagnostics.js';
 import { validateAudioIntegrity } from './audio-validation.js';
 import {
@@ -653,9 +653,14 @@ async function attemptFallback(origTrack, origErr, chain) {
   setPhase('switching'); // 0.36 持续状态反馈，不再 toast 打断
   emitPlayer();
   // 1) 搜索折叠时已知的同名同歌手备选（免搜索、免费版优先）
-  const known = (origTrack.altTracks || [])
+  const knownRaw = (origTrack.altTracks || [])
     .filter((t) => t && !tried.has(t.source) && t.access !== 'preview')
     .sort((a, b) => (a.access ? 1 : 0) - (b.access ? 1 : 0));
+  // 0.37 已知备选也按健康快照排序（免费优先为基序，冷却/低分降权）
+  const known = sortByHealth(
+    knownRaw.map((t, i) => ({ track: t, source: t.source, priority: i * 0.01 })),
+    loadHealth(),
+  ).map((x) => x.track);
   // 2) 其他源现搜同名同歌手完整版
   let searched = [];
   try {
