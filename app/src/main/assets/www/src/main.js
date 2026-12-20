@@ -262,8 +262,13 @@ async function handleAction(act, el) {
   switch (act) {
     case 'update-check': {
       if (!window.SonicNative?.updateCheck) { toast('检查更新仅在安卓应用内可用', 'info'); return; }
-      toast('正在检查更新…', 'info');
+      if (el.classList.contains('is-loading')) return;
+      el.classList.add('is-loading'); el.setAttribute('aria-busy', 'true');
+      const sub = el.querySelector('.mr-sub'); const oldSub = sub?.textContent;
+      if (sub) sub.textContent = '正在检查更新…';
+      el.dataset.restoreSub = oldSub || '';
       window.SonicNative.updateCheck(true);
+      setTimeout(() => clearUpdateLoading(), 30000);
       return;
     }
     case 'fav': {
@@ -1158,9 +1163,17 @@ window.__sonicLocalMediaChanged = () => {
 };
 /* 0.25 应用内更新事件 */
 let updateModalVersion = '';
+function clearUpdateLoading() {
+  document.querySelectorAll('[data-act="update-check"].is-loading').forEach((el) => {
+    el.classList.remove('is-loading'); el.removeAttribute('aria-busy');
+    const sub = el.querySelector('.mr-sub');
+    if (sub && el.dataset.restoreSub) sub.textContent = el.dataset.restoreSub;
+  });
+}
 window.__sonicUpdateEvent = (json) => {
   let st; try { st = JSON.parse(json); } catch { return; }
   const bridge = window.SonicNative;
+  clearUpdateLoading();
   if (st.status === 'latest' && st.manual) toast(`已是最新版本 ${st.current}`, 'success');
   else if (st.status === 'available') {
     if (updateModalVersion === st.version && isModalOpen()) return;
@@ -1178,7 +1191,7 @@ window.__sonicUpdateEvent = (json) => {
         modal.querySelector('#updDl').onclick = () => { close(); toast('开始下载更新…', 'info'); bridge?.updateDownload?.(); };
       } });
   } else if (st.status === 'downloading') {
-    if (st.progress % 25 === 0 && st.progress > 0) toast(`更新下载中 ${st.progress}%`, 'info');
+    toast(`更新下载中 ${st.progress}%`, 'info', { duration: 4000 });
   } else if (st.status === 'downloaded') {
     const playing = player.status === 'playing';
     confirmDialog({ title: '更新已下载', message: `Sonic ${st.version} 已校验通过。${playing ? '安装后应用将重启并中断当前播放。' : ''}现在安装吗？`, confirmText: '安装' })

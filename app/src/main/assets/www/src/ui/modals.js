@@ -4,32 +4,53 @@ import { escapeHtml } from '../core/utils.js';
 
 /* -------------------------------- Toast -------------------------------- */
 
+let currentToast = null;
+let toastTimer = 0;
 export function toast(message, type = 'info', opts = {}) {
   const root = document.getElementById('toasts');
-  if (!root) return;
+  if (!root) return null;
+  // 0.25.1 单例：新 toast 替换旧的，状态类可原地更新文本，不再叠加
+  if (currentToast?.el.isConnected) {
+    const { el, text } = currentToast;
+    el.className = `toast toast-${type} show`;
+    text.textContent = message;
+    el.querySelector('.toast-action')?.remove();
+    if (opts.actionLabel && typeof opts.onAction === 'function') {
+      const btn = document.createElement('button');
+      btn.type = 'button'; btn.className = 'toast-action'; btn.textContent = opts.actionLabel;
+      btn.addEventListener('click', () => { dismissToast(); opts.onAction(); });
+      el.appendChild(btn);
+    }
+    scheduleToast(opts.duration ?? 2800);
+    return { update: (m, t = type, o = {}) => toast(m, t, o), dismiss: dismissToast };
+  }
   const el = document.createElement('div');
   el.className = `toast toast-${type}`;
   const text = document.createElement('span');
   text.textContent = message;
   el.appendChild(text);
-  // 0.23 可选动作按钮（如历史删除撤销），点击后立即消失
   if (opts.actionLabel && typeof opts.onAction === 'function') {
     const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'toast-action';
-    btn.textContent = opts.actionLabel;
-    btn.addEventListener('click', () => {
-      el.remove();
-      opts.onAction();
-    });
+    btn.type = 'button'; btn.className = 'toast-action'; btn.textContent = opts.actionLabel;
+    btn.addEventListener('click', () => { dismissToast(); opts.onAction(); });
     el.appendChild(btn);
   }
-  root.appendChild(el);
+  root.replaceChildren(el);
+  currentToast = { el, text };
   requestAnimationFrame(() => el.classList.add('show'));
-  setTimeout(() => {
-    el.classList.remove('show');
-    setTimeout(() => el.remove(), 240);
-  }, opts.duration ?? 2800);
+  scheduleToast(opts.duration ?? 2800);
+  return { update: (m, t = type, o = {}) => toast(m, t, o), dismiss: dismissToast };
+}
+function scheduleToast(ms) {
+  clearTimeout(toastTimer);
+  if (ms > 0) toastTimer = setTimeout(dismissToast, ms);
+}
+export function dismissToast() {
+  clearTimeout(toastTimer);
+  const cur = currentToast; currentToast = null;
+  if (!cur) return;
+  cur.el.classList.remove('show');
+  setTimeout(() => cur.el.remove(), 200);
 }
 
 /* -------------------------------- Modal -------------------------------- */

@@ -1483,3 +1483,32 @@ button.eq-chip:active { background: var(--hover-2); }
 button:focus-visible, input:focus-visible, .track:focus-visible {
   outline: 2px solid var(--accent); outline-offset: 2px;
 }
+
+/* 0.25.1 交互反馈：去 WebView 蓝色 tap 高亮，统一自定义按压态 */
+* { -webkit-tap-highlight-color: transparent; }
+button, [data-act], [data-nav], [data-route], .track, .menu-row, .pick-item, .chip, .card-row {
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  user-select: none; -webkit-user-select: none;
+}
+input, textarea { user-select: text; -webkit-user-select: text; }
+button:active, .btn:active, .icon-btn:active, .pick-item:active, .chip:active {
+  transform: scale(0.97); filter: brightness(0.96);
+}
+.menu-row:active, .track:active, .tabbar button:active, .nav-item:active {
+  background: var(--hover-2);
+}
+.tabbar button { border-radius: 12px; transition: background .15s, transform .12s, color .15s; }
+.tabbar button:active { transform: scale(0.94); }
+.menu-row, .track, .btn, .icon-btn, .chip, .pick-item { transition: background .15s, transform .12s, filter .15s; }
+.menu-row.is-loading { pointer-events: none; opacity: .75; }
+.menu-row.is-loading .mr-chev { display: none; }
+.menu-row.is-loading::after {
+  content: ''; width: 18px; height: 18px; flex: none; border-radius: 50%;
+  border: 2px solid var(--line-2); border-top-color: var(--accent);
+  animation: sonic-spin .7s linear infinite;
+}
+@keyframes sonic-spin { to { transform: rotate(360deg); } }
+.toasts { bottom: calc(132px + env(safe-area-inset-bottom, 0px)); pointer-events: none; }
+.toast { pointer-events: auto; }
+@media (min-width: 900px) { .toasts { bottom: 100px; } }
