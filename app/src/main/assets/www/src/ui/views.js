@@ -633,7 +633,7 @@ function appearanceSection() {
 
 /* ------------------------------ 设置（0.14 分级） ------------------------------
    顶层「我的」只放分类入口（图标+标题+状态摘要+›），点进二级页；
-   音源与插件、关于 Sonic 再分三级（插件/自定义源、更新日志）。
+   音源与插件、关于 Aoi 再分三级（插件/自定义源、更新日志）。
    路由 settings/<section>，返回栈由 main.js 自管：二级返回顶层、三级返回二级。 */
 
 function pluginListSafe() {
@@ -671,7 +671,7 @@ function settingsRootView() {
   const customCount = (state.settings.customSources || []).length;
   return {
     html: `
-      ${pageHeader('我的', `Sonic ${APP_VERSION} · 所有数据仅保存在本机`)}
+      ${pageHeader('我的', `Aoi ${APP_VERSION} · 所有数据仅保存在本机`)}
       <div class="settings">
         <div class="menu-card">
           ${menuRow({ nav: 'settings/accounts', ico: 'user', cls: 'g-source', title: '账号与音源', sub: loggedSummary() })}
@@ -684,7 +684,7 @@ function settingsRootView() {
           ${menuRow({ nav: 'settings/data', ico: 'database', cls: 'g-data', title: '数据管理', sub: '收藏、歌单、历史与设置都在本机' })}
         </div>
         <div class="menu-card">
-          ${menuRow({ nav: 'settings/about', ico: 'info', cls: 'g-about', title: '关于 Sonic', sub: '版本与更新日志', value: APP_VERSION })}
+          ${menuRow({ nav: 'settings/about', ico: 'info', cls: 'g-about', title: '关于 Aoi', sub: '版本与更新日志', value: APP_VERSION })}
         </div>
       </div>`,
     tracks: [],
@@ -1053,11 +1053,11 @@ function sourcesMenuView() {
 
 function aboutView() {
   const latest = CHANGELOG[0];
-  return subPage('关于 Sonic', '多音源音乐播放器', `
+  return subPage('关于 Aoi', '多音源音乐播放器', `
     <section class="card about-hero">
       <span class="about-mark" aria-hidden="true"></span>
       <div class="about-main">
-        <h3>Sonic</h3>
+        <h3>Aoi</h3>
         <p class="muted">版本 ${escapeHtml(APP_VERSION)}${latest ? ` · ${escapeHtml(latest.date)}` : ''}</p>
       </div>
     </section>

@@ -4,9 +4,14 @@
  * { version, date, added?: [], improved?: [], fixed?: [] }，每条一句话人话要点。
  * APP_VERSION 须与 app/build.gradle.kts 的 versionName 同步。
  */
-export const APP_VERSION = '0.30.1';
+export const APP_VERSION = '0.30.2';
 
 export const CHANGELOG = [
+  {
+    version: '0.30.2',
+    date: '2026-12-20',
+    improved: ['换新图标与新名字：Sonic 更名为 Aoi，蓝发耳机少女图标；包名与数据不变，登录与歌单保留'],
+  },
   {
     version: '0.30.1',
     date: '2026-12-20',

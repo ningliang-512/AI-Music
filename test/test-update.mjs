@@ -23,7 +23,7 @@ const mf=read('app/src/main/AndroidManifest.xml');
 check('安装权限+FileProvider', mf.includes('REQUEST_INSTALL_PACKAGES') && mf.includes('com.ning.sonic.fileprovider'));
 const gradle=read('app/build.gradle.kts');
 check('release 签名缺失失败', gradle.includes('keystore.properties') && gradle.includes('GradleException'));
-check('版本 0.30.1/40', gradle.includes('versionCode = 40') && gradle.includes('versionName = "0.30.1"'));
+check('版本 0.30.2/41', gradle.includes('versionCode = 41') && gradle.includes('versionName = "0.30.2"'));
 const views=read('app/src/main/assets/www/src/ui/views.js');
 check('关于页检查更新入口', views.includes('data-act="update-check"'));
 console.log(`\n${pass} pass, ${fail} fail`); process.exit(fail?1:0);
