@@ -19,6 +19,8 @@ import java.net.URL
  * 已知残余风险：DNS 检查与 HttpURLConnection 实际连接之间存在 TOCTOU 窗口
  * （连接层会再次解析）；钉 IP 会破坏 TLS SNI/证书校验，故以「连接前紧邻检查 +
  * 白名单域名」为当前取舍，记录于 docs/ANDROID_PLAN.md 0.13 章。
+ * 0.34.1 增加双重解析一致性检查（紧邻两次解析、任一结果含内网即拦截）缩小
+ * rebinding 窗口；这只是缓解，TOCTOU 并未消除，不宣称已解。
  */
 object PluginNetGuard {
 
@@ -122,12 +124,12 @@ object PluginNetGuard {
             throw BlockedException("插件网络被拦截：请求中包含凭证值，已阻止外发")
         }
         if (!allowPrivateNetwork) {
-            val addresses = try {
-                InetAddress.getAllByName(host)
-            } catch (e: Exception) {
-                throw e // DNS 失败交给上层翻译成网络不通提示
-            }
-            if (addresses.isEmpty() || addresses.any { isPrivateAddress(it) }) {
+            // 双重解析：两次结果都必须全为公网。CDN anycast 两次集合可不同，
+            // 只以「任一含内网」为拦截条件，不要求集合相等，避免误杀。
+            val first = InetAddress.getAllByName(host)
+            val second = InetAddress.getAllByName(host)
+            val addresses = first + second
+            if (first.isEmpty() || second.isEmpty() || addresses.any { isPrivateAddress(it) }) {
                 throw BlockedException(
                     "插件网络被拦截：$host 解析到内网/回环地址（防 SSRF）；" +
                         "自建局域网服务类插件可在设置页为该插件开启「允许局域网」"
