@@ -1126,6 +1126,15 @@ function dataSection() {
       </div>
     </section>
     <section class="card">
+      <h3>崩溃日志</h3>
+      <p class="muted">崩溃时只在本机记录日志，不上传。可关闭、导出或清空。</p>
+      <div class="row-actions">
+        <button class="btn sm ghost" data-act="crash-toggle">开启/关闭记录</button>
+        <button class="btn sm ghost" data-act="crash-export">导出日志</button>
+        <button class="btn sm ghost" data-act="crash-clear">清空日志</button>
+      </div>
+    </section>
+    <section class="card">
       <h3>数据管理</h3>
       <p class="muted">收藏、歌单、历史与设置都存放在本机；音频文件本身不会被复制或上传。登录凭证加密保存在 Android Keystore。</p>
       <div class="row-actions">

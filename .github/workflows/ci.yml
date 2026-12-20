@@ -26,3 +26,15 @@ jobs:
         run: ./gradlew lintDebug
       - name: Assemble debug
         run: ./gradlew assembleDebug
+      - name: Kotlin unit tests
+        run: ./gradlew testDebugUnitTest
+      # Release 验证：临时测试签名只为验 R8/Keep 规则，不上传产物；
+      # 正式签名逻辑不变（本地缺 keystore.properties 仍构建失败）。
+      - name: Assemble release (temp signing, verify only)
+        run: |
+          keytool -genkeypair -keystore /tmp/ci.keystore -alias ci -keyalg RSA \
+            -keysize 2048 -validity 30 -storepass ci-pass -keypass ci-pass \
+            -dname "CN=CI"
+          printf 'storeFile=/tmp/ci.keystore\nstorePassword=ci-pass\nkeyAlias=ci\nkeyPassword=ci-pass\n' > keystore.properties
+          ./gradlew assembleRelease
+          rm -f keystore.properties /tmp/ci.keystore

@@ -195,6 +195,7 @@ class MainActivity : Activity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashLog.install(this) // 0.39 本地崩溃捕获（不上传）
 
         val assetLoader = WebViewAssetLoader.Builder()
             .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
@@ -1632,6 +1633,22 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun updateOpenRelease() { runOnUiThread { UpdateManager.openRelease(this@MainActivity) } }
+
+        @JavascriptInterface
+        fun crashLogState(): String = JSONObject()
+            .put("enabled", CrashLog.isEnabled(this@MainActivity))
+            .put("bytes", CrashLog.text(this@MainActivity).length).toString()
+
+        @JavascriptInterface
+        fun crashLogSetEnabled(enabled: Boolean) {
+            CrashLog.setEnabled(this@MainActivity, enabled)
+        }
+
+        @JavascriptInterface
+        fun crashLogText(): String = CrashLog.text(this@MainActivity)
+
+        @JavascriptInterface
+        fun crashLogClear() { CrashLog.clear(this@MainActivity) }
 
         /** 同步查询当前原生播放状态（页面重载后恢复 UI 用，0.15 含曲目/进度/序号）。 */
         @JavascriptInterface

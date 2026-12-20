@@ -12,8 +12,8 @@ android {
         // minSdk 26：Media3 与 WebViewAssetLoader 的舒适下限；ning 的 Find X9 Pro 远高于此。
         minSdk = 26
         targetSdk = 35
-        versionCode = 53
-        versionName = "0.38.0"
+        versionCode = 54
+        versionName = "0.39.0"
     }
 
     buildFeatures {

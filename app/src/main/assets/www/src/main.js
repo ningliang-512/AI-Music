@@ -833,6 +833,21 @@ async function handleAction(act, el) {
       if (window.SonicNative?.backupImportFile) window.SonicNative.backupImportFile();
       else document.getElementById('backupFileInput')?.click();
       return;
+    case 'crash-toggle': {
+      if (!window.SonicNative?.crashLogState) { toast('仅 App 内可用', 'warn'); return; }
+      const st = JSON.parse(window.SonicNative.crashLogState());
+      window.SonicNative.crashLogSetEnabled(!st.enabled);
+      toast(!st.enabled ? '崩溃日志记录已开启（仅本机）' : '崩溃日志记录已关闭');
+      return;
+    }
+    case 'crash-export': {
+      const text = window.SonicNative?.crashLogText?.() || '';
+      if (!text) { toast('暂无崩溃日志'); return; }
+      if (window.SonicNative?.backupExportFile) window.SonicNative.backupExportFile(text, 'aoi-crash.log');
+      return;
+    }
+    case 'crash-clear':
+      window.SonicNative?.crashLogClear?.(); toast('崩溃日志已清空'); return;
     case 'reset-all': {      const ok = await confirmDialog({
         title: '清空全部本地数据',
         message: '收藏、歌单、播放历史与设置都会删除（音频文件不受影响）。确定继续吗？',

@@ -4,9 +4,14 @@
  * { version, date, added?: [], improved?: [], fixed?: [] }，每条一句话人话要点。
  * APP_VERSION 须与 app/build.gradle.kts 的 versionName 同步。
  */
-export const APP_VERSION = '0.38.0';
+export const APP_VERSION = '0.39.0';
 
 export const CHANGELOG = [
+  {
+    version: '0.39.0',
+    date: '2026-12-20',
+    improved: ['质量闭环：CI 增加 Kotlin 单元测试与 Release 构建验证；新增桥接契约文档与仓库 CHANGELOG；本地崩溃日志（不上传，可在数据管理关闭/导出/清空）'],
+  },
   {
     version: '0.38.0',
     date: '2026-12-20',
