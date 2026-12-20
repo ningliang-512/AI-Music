@@ -105,7 +105,13 @@ object PluginRuntime {
     )
 
     fun shutdown(id: String) {
-        runtimes.remove(id)?.destroy()
+        synchronized(runtimesLock) { runtimes.remove(id) }?.destroy()
+    }
+
+    /** 0.38 T2：写 meta 与 shutdown 与 call() 的 enabled 检查同锁。 */
+    fun shutdownWith(id: String, writeMeta: () -> Unit) {
+        val rt = synchronized(runtimesLock) { writeMeta(); runtimes.remove(id) }
+        rt?.destroy()
     }
 
     fun shutdownAll() {
@@ -118,15 +124,14 @@ object PluginRuntime {
      * 失败抛 PluginException（code/message 供 UI 展示）。必须在后台线程调用。
      */
     fun call(context: Context, pluginId: String, method: String, argsJson: String): String {
-        val meta = PluginStore.meta(context, pluginId)
-            ?: throw PluginException("PLUGIN_NOT_FOUND", "插件不存在")
-        if (!meta.optBoolean("enabled")) {
-            throw PluginException("PLUGIN_DISABLED", "插件「${meta.optString("platform")}」已禁用")
-        }
-        // 超时销毁后并发调用可能拿到已销毁的旧实例（loaded=false 且无 loadError），
-        // 旧版误报「插件未就绪」；现在识别为 stale 并用新实例重试一次。
+        // 0.38 T2：enabled 检查与 computeIfAbsent 同锁，stale 重试每轮复查
         repeat(2) { attempt ->
             val runtime = synchronized(runtimesLock) {
+                val meta = PluginStore.meta(context, pluginId)
+                    ?: throw PluginException("PLUGIN_NOT_FOUND", "插件不存在")
+                if (!meta.optBoolean("enabled")) {
+                    throw PluginException("PLUGIN_DISABLED", "插件「${meta.optString("platform")}」已禁用")
+                }
                 val rt = runtimes.computeIfAbsent(pluginId) {
                     Runtime(context.applicationContext, pluginId)
                 }
@@ -591,7 +596,12 @@ object PluginRuntime {
                     val status = conn.responseCode
                     if (status in 301..308 && status != 304) {
                         val location = conn.getHeaderField("Location")
-                        if (location != null && redirects < 5) {
+                        // 0.38 重定向语义统一：超限/缺 Location 明确报错，不把 3xx 当普通响应
+                        if (location == null) throw PluginNetGuard.BlockedException(
+                            "插件网络失败：重定向缺少 Location（HTTP $status）")
+                        if (redirects >= 5) throw PluginNetGuard.BlockedException(
+                            "插件网络失败：重定向次数超过 5 次上限")
+                        if (true) {
                             val next = URL(url, location)
                             if (PluginNetGuard.isDowngrade(url, next)) {
                                 PluginStore.logNetwork(

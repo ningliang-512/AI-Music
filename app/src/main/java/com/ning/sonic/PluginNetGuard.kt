@@ -123,18 +123,35 @@ object PluginNetGuard {
         ) {
             throw BlockedException("插件网络被拦截：请求中包含凭证值，已阻止外发")
         }
-        if (!allowPrivateNetwork) {
-            // 双重解析：两次结果都必须全为公网。CDN anycast 两次集合可不同，
-            // 只以「任一含内网」为拦截条件，不要求集合相等，避免误杀。
-            val first = InetAddress.getAllByName(host)
-            val second = InetAddress.getAllByName(host)
-            val addresses = first + second
-            if (first.isEmpty() || second.isEmpty() || addresses.any { isPrivateAddress(it) }) {
-                throw BlockedException(
-                    "插件网络被拦截：$host 解析到内网/回环地址（防 SSRF）；" +
-                        "自建局域网服务类插件可在设置页为该插件开启「允许局域网」"
-                )
-            }
-        }
+        if (!allowPrivateNetwork) checkPublicHost(host)
     }
+
+    /**
+     * 私网拦截（0.38 播放流/封面复用）：双重解析，任一含内网即拦截。
+     * 只拦私网/回环/链路本地/CGNAT/保留段，不套域名白名单（播放 CDN
+     * 常不在插件扫描白名单，套白名单误杀）。TOCTOU 残余见文件头，不宣称根治。
+     */
+    fun checkPublicHost(host: String) {
+        if (host.isEmpty()) throw BlockedException("网络被拦截：地址缺少主机名")
+        val h = host.lowercase().trimEnd('.')
+        if (h == "localhost" || h.endsWith(".local")) {
+            throw BlockedException("网络被拦截：$host 为本地地址（防 SSRF）")
+        }
+        // 公网判定缓存 5 分钟（封面/播放流每首都要查，避免切歌等 DNS）
+        val now = System.currentTimeMillis()
+        if ((publicHostCache[h] ?: 0L) > now) return
+        val first = InetAddress.getAllByName(host)
+        val second = InetAddress.getAllByName(host)
+        if (first.isEmpty() || second.isEmpty() ||
+            (first + second).any { isPrivateAddress(it) }
+        ) {
+            throw BlockedException(
+                "网络被拦截：$host 解析到内网/回环地址（防 SSRF）；" +
+                    "自建局域网服务类插件可在设置页为该插件开启「允许局域网」"
+            )
+        }
+        publicHostCache[h] = now + 5 * 60_000L
+    }
+
+    private val publicHostCache = java.util.concurrent.ConcurrentHashMap<String, Long>()
 }

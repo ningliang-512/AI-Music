@@ -4,9 +4,14 @@
  * { version, date, added?: [], improved?: [], fixed?: [] }，每条一句话人话要点。
  * APP_VERSION 须与 app/build.gradle.kts 的 versionName 同步。
  */
-export const APP_VERSION = '0.37.0';
+export const APP_VERSION = '0.38.0';
 
 export const CHANGELOG = [
+  {
+    version: '0.38.0',
+    date: '2026-12-20',
+    fixed: ['安全补漏：播放流与封面地址逐跳拦截内网/回环地址（插件允许局域网设置同步生效），插件禁用竞态与重定向超限语义修复；守卫逻辑加 Kotlin 单元测试'],
+  },
   {
     version: '0.37.0',
     date: '2026-12-20',

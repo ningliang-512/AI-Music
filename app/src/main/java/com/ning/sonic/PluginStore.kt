@@ -457,9 +457,11 @@ object PluginStore {
     fun setEnabled(context: Context, id: String, enabled: Boolean): JSONObject {
         val meta = meta(context, id) ?: return errorJson("NOT_FOUND", "插件不存在")
         meta.put("enabled", enabled)
-        File(pluginDir(context, id), "meta.json")
-            .writeText(meta.toString(), Charsets.UTF_8)
-        if (!enabled) PluginRuntime.shutdown(id)
+        val writeMeta = {
+            File(pluginDir(context, id), "meta.json")
+                .writeText(meta.toString(), Charsets.UTF_8)
+        }
+        if (!enabled) PluginRuntime.shutdownWith(id, writeMeta) else writeMeta()
         return JSONObject().put("ok", true).put("plugin", meta)
     }
 

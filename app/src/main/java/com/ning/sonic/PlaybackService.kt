@@ -11,7 +11,6 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.C
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -88,8 +87,8 @@ class PlaybackService : MediaSessionService() {
 
         // 数据源层：插件源取链的自定义请求头（如 B站 Referer）按 URL 注入；
         // DefaultDataSource 同时支持 http 与本地曲库的 content:// URI。
-        val httpFactory = DefaultHttpDataSource.Factory()
-            .setAllowCrossProtocolRedirects(false) // 0.13：禁止 https 流降级重定向到 http
+        // 0.38 播放流守卫数据源：逐跳私网检查+禁降级（替代 DefaultHttpDataSource）
+        val httpFactory = GuardedHttpDataSource.Factory { currentAllowPrivate }
         val upstreamFactory = DefaultDataSource.Factory(this, httpFactory)
         val resolvingFactory = ResolvingDataSource.Factory(upstreamFactory) { dataSpec ->
             val headers = streamHeaders[dataSpec.uri.toString()]
@@ -671,6 +670,9 @@ class PlaybackService : MediaSessionService() {
          * 仍可注入）、上限 8 条、30 分钟 TTL，停止/服务销毁时清空，不再无限增长。
          */
         val streamHeaders = java.util.concurrent.ConcurrentHashMap<String, Map<String, String>>()
+
+        /** 0.38 当前曲插件「允许局域网」设置，load 时写入，守卫数据源读取。 */
+        @Volatile var currentAllowPrivate: Boolean = false
         private val streamHeaderTimes = java.util.concurrent.ConcurrentHashMap<String, Long>()
         private const val STREAM_HEADERS_MAX = 8
         private const val STREAM_HEADERS_TTL_MS = 30 * 60_000L

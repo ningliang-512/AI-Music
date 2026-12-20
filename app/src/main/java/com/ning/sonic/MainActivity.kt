@@ -812,11 +812,34 @@ class MainActivity : Activity() {
                 return
             }
             if (seq > currentLoadSeq) currentLoadSeq = seq
+            // 0.38 封面私网校验（后台 DNS，失败只丢封面不影响播放）+
+            // 当前曲插件「允许局域网」透传播放流守卫
+            val srcLabel = obj.optString("source")
+            PlaybackService.currentAllowPrivate =
+                if (srcLabel.startsWith("plugin:"))
+                    PluginStore.allowPrivateNetwork(this@MainActivity, srcLabel.removePrefix("plugin:"))
+                else false
+            val artworkUrl = obj.optString("artwork")
+            if (artworkUrl.startsWith("http") && !PlaybackService.currentAllowPrivate) {
+                Thread {
+                    val ok = try {
+                        PluginNetGuard.checkPublicHost(Uri.parse(artworkUrl).host ?: ""); true
+                    } catch (_: Exception) { false }
+                    if (!ok) Log.w(TAG, "artwork dropped: private host")
+                    loadOnUi(obj, seq, if (ok) artworkUrl else "")
+                }.start()
+                return
+            }
+            loadOnUi(obj, seq, artworkUrl)
+        }
+
+        private fun loadOnUi(obj: JSONObject, seq: Long, artworkUrl: String) {
+            val url = obj.optString("url")
             runOnUiThread {
                 if (seq > 0 && seq < currentLoadSeq) return@runOnUiThread // 排队期间已被更新的 load 超过
                 val c = controller ?: run {
                     Log.w(TAG, "bridge load before controller ready, retrying")
-                    handler.postDelayed({ load(json) }, 300)
+                    handler.postDelayed({ loadOnUi(obj, seq, artworkUrl) }, 300)
                     return@runOnUiThread
                 }
                 val metadata = MediaMetadata.Builder()
@@ -824,8 +847,7 @@ class MainActivity : Activity() {
                     .setArtist(obj.optString("artist", "未知艺人"))
                     .setAlbumTitle(obj.optString("album", ""))
                     .apply {
-                        val artwork = obj.optString("artwork")
-                        if (artwork.startsWith("http")) setArtworkUri(Uri.parse(artwork))
+                        if (artworkUrl.startsWith("http")) setArtworkUri(Uri.parse(artworkUrl))
                     }
                     .build()
                 val item = MediaItem.Builder()
