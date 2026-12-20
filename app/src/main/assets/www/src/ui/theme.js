@@ -7,6 +7,14 @@ import { normalizeThemeMode, resolveTheme } from '../core/ux-prefs.js';
  * index.html 头部内联脚本同源判定，避免闪屏；system 时监听系统切换。
  */
 const media = () => window.matchMedia?.('(prefers-color-scheme: dark)');
+// 0.41.1：matchMedia 会被页面 color-scheme:dark 自我强化（切深色后选跟随系统仍报深色），原生 uiMode 优先
+const systemDark = () => {
+  try {
+    const v = window.SonicNative?.isSystemDark?.();
+    if (typeof v === 'boolean') return v;
+  } catch { /* Web 版无桥 */ }
+  return !!media()?.matches;
+};
 
 export function currentTheme() {
   return document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
@@ -17,7 +25,7 @@ export function themeMode() {
 
 export function applyTheme(mode, { persist = true } = {}) {
   const m = normalizeThemeMode(mode);
-  const next = resolveTheme(m, !!media()?.matches);
+  const next = resolveTheme(m, systemDark());
   document.documentElement.dataset.theme = next;
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.setAttribute('content', next === 'dark' ? '#0b0d0e' : '#f6f6f4');
@@ -46,6 +54,10 @@ export function initTheme() {
   media()?.addEventListener?.('change', () => {
     if (themeMode() === 'system') applyTheme('system', { persist: false });
   });
+  // 原生 uiMode 变化通知（configChanges 含 uiMode，Activity 不重建）
+  window.__sonicSystemTheme = () => {
+    if (themeMode() === 'system') applyTheme('system', { persist: false });
+  };
 }
 
 const MOON_ICON =

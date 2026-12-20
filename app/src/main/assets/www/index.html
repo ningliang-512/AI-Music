@@ -12,7 +12,10 @@
     try {
       var saved = JSON.parse(localStorage.getItem('sonic.v1.settings') || '{}');
       var mode = saved && saved.data && saved.data.theme;
-      if (mode === 'dark' || (mode === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+      var sysDark = null;
+      try { var v = window.SonicNative && window.SonicNative.isSystemDark && window.SonicNative.isSystemDark(); if (typeof v === 'boolean') sysDark = v; } catch (e2) {}
+      if (sysDark === null) sysDark = !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      if (mode === 'dark' || (mode === 'system' && sysDark)) {
         document.documentElement.dataset.theme = 'dark';
         document.querySelector('meta[name="theme-color"]').setAttribute('content', '#0b0d0e');
       }

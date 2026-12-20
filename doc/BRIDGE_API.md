@@ -7,7 +7,7 @@
 同步返回值 + 异步事件回调（`__sonicNativeEvent`/`__sonicNativeCommand`/`__sonicUpdateEvent`）。
 错误以结构化 JSON 或异常消息返回 JS；凭证类方法只回状态不回明文（customTokenGet 仅供原生内部路径，UI 不回显）。
 
-## SonicNative（84 方法）
+## SonicNative（85 方法）
 
 | 方法 | 参数 | 返回 |
 |---|---|---|
@@ -16,6 +16,7 @@
 | vibrate | ms: Int | Unit |
 | onFirstContentReady | - | Unit |
 | isReducedMotion | - | Boolean |
+| isSystemDark | - | Boolean |
 | setTheme | dark: Boolean | Unit |
 | load | json: String | Unit |
 | play | - | Unit |

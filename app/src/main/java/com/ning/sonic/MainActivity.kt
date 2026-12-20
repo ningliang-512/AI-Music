@@ -744,6 +744,15 @@ class MainActivity : Activity() {
     }
 
     /** JS -> 原生桥。所有方法在 JS 线程调用，统一切回主线程操作 controller。 */
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val dark = (newConfig.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+            android.content.res.Configuration.UI_MODE_NIGHT_YES
+        runOnUiThread {
+            webView.evaluateJavascript("window.__sonicSystemTheme && window.__sonicSystemTheme($dark)", null)
+        }
+    }
+
     inner class SonicBridge {
 
         @JavascriptInterface
@@ -779,6 +788,12 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun isReducedMotion(): Boolean = this@MainActivity.isReducedMotion()
+
+        /** 系统是否深色（0.41.1）：WebView matchMedia 会被页面 color-scheme 自我强化，以原生 uiMode 为准。 */
+        @JavascriptInterface
+        fun isSystemDark(): Boolean =
+            (resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+                android.content.res.Configuration.UI_MODE_NIGHT_YES
 
         @JavascriptInterface
         fun setTheme(dark: Boolean) {

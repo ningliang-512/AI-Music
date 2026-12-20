@@ -4,9 +4,14 @@
  * { version, date, added?: [], improved?: [], fixed?: [] }，每条一句话人话要点。
  * APP_VERSION 须与 app/build.gradle.kts 的 versionName 同步。
  */
-export const APP_VERSION = '0.41.0';
+export const APP_VERSION = '0.41.1';
 
 export const CHANGELOG = [
+  {
+    version: '0.41.1',
+    date: '2026-12-20',
+    fixed: ['修复跟随系统深色不生效：切深色后再选跟随系统仍停在深色，改以系统实际深色状态为准并实时同步'],
+  },
   {
     version: '0.41.0',
     date: '2026-12-20',
