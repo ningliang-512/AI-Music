@@ -4,9 +4,15 @@
  * { version, date, added?: [], improved?: [], fixed?: [] }，每条一句话人话要点。
  * APP_VERSION 须与 app/build.gradle.kts 的 versionName 同步。
  */
-export const APP_VERSION = '0.25.1';
+export const APP_VERSION = '0.26.0';
 
 export const CHANGELOG = [
+  {
+    version: '0.26.0',
+    date: '2026-12-20',
+    added: ['设备独立均衡器：扬声器/有线/USB/蓝牙各存一套，切设备自动换，可提前编辑非当前设备'],
+    fixed: ['音频诊断在旧版安卓上的潜在崩溃；备份不再可能带出蓝牙硬件标识'],
+  },
   {
     version: '0.25.1',
     date: '2026-12-20',

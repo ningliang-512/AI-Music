@@ -141,13 +141,22 @@ export function sanitizeEq(eq) {
       if (c.length && name.trim()) custom[name.slice(0, 20)] = c;
     }
   }
-  return {
-    enabled: Boolean(eq.enabled),
-    preset: str(eq.preset, 20) || '平直',
-    basePreset: str(eq.basePreset, 20) || '',
-    bands: bands(eq.bands),
-    customPresets: custom,
-  };
+  const profile = (o) => ({
+    enabled: Boolean(o?.enabled),
+    preset: str(o?.preset, 20) || '平直',
+    basePreset: str(o?.basePreset, 20) || '',
+    bands: bands(o?.bands),
+  });
+  const out = { ...profile(eq), customPresets: custom };
+  // 0.26 多设备套：只认基础键与匿名 bt_profile_N，硬件标识一律剥离
+  if (eq.deviceProfiles && typeof eq.deviceProfiles === 'object' && !Array.isArray(eq.deviceProfiles)) {
+    const ps = {};
+    for (const [k, v] of Object.entries(eq.deviceProfiles).slice(0, 32)) {
+      if (['speaker', 'wired', 'usb', 'bluetooth', 'unknown'].includes(k) || /^bt_profile_\d+$/.test(k)) ps[k] = profile(v);
+    }
+    if (Object.keys(ps).length) { out.schemaVersion = 2; out.deviceProfiles = ps; }
+  }
+  return out;
 }
 
 export function sanitizePlugin(p, includeScripts) {
@@ -199,7 +208,7 @@ export function buildBackup(data, { includeScripts = false, appVersion = '', now
   };
 }
 
-const SENSITIVE_RE = /token|apiBase|client_id|content:\/\/|file:\/\//i;
+const SENSITIVE_RE = /token|apiBase|client_id|content:\/\/|file:\/\/|(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}|bluetooth:[0-9a-f]{8,}/i;
 
 /** 导出自检：敏感串出现即拒绝导出（插件脚本本体除外，其为用户自选打包）。 */
 export function assertNoSensitive(backup) {

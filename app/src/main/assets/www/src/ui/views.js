@@ -773,7 +773,19 @@ function eqView() {
     eq.sessionId ? `Session ${eq.sessionId}` : '',
     eq.error ? `最近错误：${eq.error}` : '',
   ].filter(Boolean).join(' · ');
+  const confText = { expected: '预计路由', manual: '手动选择', inferred: '推断', unknown: '未知' }[eq.routeConfidence] || '未知';
+  const profileRows = (eq.profiles || []).map((pr) => `
+      <div class="theme-row">
+        <div class="tr-main"><h3>${escapeHtml(pr.label)}${pr.active ? ' · 当前输出' : ''}</h3>
+        <p class="muted">${pr.enabled ? '已启用' : '已关闭'} · ${escapeHtml(pr.preset || '平直')}</p></div>
+        <button type="button" class="btn sm ${pr.editing ? '' : 'ghost'}" data-act="eq-edit-profile" data-key="${escapeHtml(pr.key)}">${pr.editing ? '编辑中' : '编辑'}</button>
+      </div>`).join('');
   return subPage('均衡器', '预设与频段实时生效，配置保存在本机', `
+    <section class="card">
+      <h3>输出设备</h3>
+      <p class="muted">当前：${escapeHtml(eq.activeLabel || '未知')}（${confText}）${eq.identityUnstable ? ' · 标识不稳定，已按名称/通用配置' : ''}。扬声器/有线/USB/蓝牙各存一套，切设备自动换；编辑非当前设备不影响正在播放的声音。</p>
+      ${profileRows}
+    </section>
     <section class="card">
       <div class="theme-row">
         <div class="tr-main">
@@ -804,7 +816,7 @@ function eqView() {
     </section>
     <section class="card">
       <h3>恢复</h3>
-      <p class="muted">「恢复当前预设」只把当前预设回到初始参数；「恢复全部默认」会清除全部自定义预设并关闭均衡器。</p>
+      <p class="muted">「恢复当前预设」只作用于正在编辑的设备套；「恢复全部默认」会关闭全部设备套、曲线归零并清除全部自定义预设。</p>
       <div class="eq-actions">
         <button type="button" class="btn sm ghost" data-act="eq-reset-preset">恢复当前预设</button>
         <button type="button" class="btn sm ghost danger" data-act="eq-reset-all">恢复全部默认</button>

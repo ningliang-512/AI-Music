@@ -434,50 +434,13 @@ class MainActivity : Activity() {
         am.registerAudioDeviceCallback(cb, handler)
     }
 
-    /** 当前输出设备：优先活跃播放配置的路由设备（API28+），否则按可用输出推断。 */
+    /** 当前输出设备（0.26）：API33+ 预计路由，否则推断。已移除 getAudioDeviceInfo()
+     *  （API31 才有且从未填充，旧代码 API28-30 会抛 NoSuchMethodError 崩溃，P0-1）。 */
     private fun currentOutputDevice(): JSONObject {
-        val am = getSystemService(AUDIO_SERVICE) as? AudioManager
-            ?: return JSONObject().put("type", "unknown").put("name", "").put("routed", false)
-        var device: AudioDeviceInfo? = null
-        var routed = false
-        if (Build.VERSION.SDK_INT >= 28) {
-            try {
-                for (cfg in am.activePlaybackConfigurations) {
-                    val d = cfg.audioDeviceInfo
-                    if (d != null && d.isSink) { device = d; routed = true; break }
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "active playback config failed: ${e.message}")
-            }
-        }
-        if (device == null) {
-            val outs = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList()
-            fun pick(vararg types: Int) = outs.firstOrNull { it.type in types }
-            device = pick(
-                AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLE_HEADSET,
-                AudioDeviceInfo.TYPE_BLE_SPEAKER
-            ) ?: pick(
-                AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET
-            ) ?: pick(
-                AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_HEADSET,
-                AudioDeviceInfo.TYPE_USB_ACCESSORY
-            ) ?: pick(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER)
-                ?: outs.firstOrNull()
-        }
-        val type = when (device?.type) {
-            AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLE_HEADSET,
-            AudioDeviceInfo.TYPE_BLE_SPEAKER -> "bluetooth"
-            AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET -> "wired"
-            AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_HEADSET,
-            AudioDeviceInfo.TYPE_USB_ACCESSORY -> "usb"
-            AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> "speaker"
-            AudioDeviceInfo.TYPE_BUILTIN_EARPIECE -> "earpiece"
-            else -> "unknown"
-        }
-        return JSONObject()
-            .put("type", type)
-            .put("name", device?.productName?.toString() ?: "")
-            .put("routed", routed)
+        val r = OutputDeviceResolver.inferred(this)
+        return JSONObject().put("type", r.type).put("name", r.name)
+            .put("routed", r.confidence == "expected").put("confidence", r.confidence)
+            .put("profileKey", r.key).put("identityUnstable", r.unstable)
     }
 
     private fun sendEvent(type: String, positionMs: Long, durationMs: Long, message: String? = null) {
@@ -1244,6 +1207,14 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun eqResetAll(): String =
             (PlaybackService.activeEqController?.resetAll() ?: eqStateJson()).toString()
+
+        @JavascriptInterface
+        fun eqSetEditingProfile(key: String): String =
+            (PlaybackService.activeEqController?.setEditingProfile(key) ?: eqStateJson()).toString()
+
+        @JavascriptInterface
+        fun eqSetActiveProfile(key: String): String =
+            (PlaybackService.activeEqController?.setActiveProfileManual(key) ?: eqStateJson()).toString()
 
         /* -------- 配置备份恢复（0.22.0） -------- */
 

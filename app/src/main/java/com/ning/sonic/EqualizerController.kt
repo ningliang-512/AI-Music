@@ -21,7 +21,13 @@ import org.json.JSONObject
  */
 class EqualizerController(context: Context) {
 
-    private val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private val store = DeviceEqProfileStore.get(context)
+    // 0.26：UI 操作作用于 editing 套，实际下发 active 套；唯一写入者为 store
+    private var enabled: Boolean get() = store.editing().enabled; set(v) { store.editing().enabled = v }
+    private var preset: String get() = store.editing().preset; set(v) { store.editing().preset = v }
+    private var savedBands: List<Band> get() = store.editing().bands; set(v) { store.editing().bands = v }
+    private var basePreset: String get() = store.editing().basePreset; set(v) { store.editing().basePreset = v }
+    private val customPresets: LinkedHashMap<String, List<Band>> get() = store.customPresets
 
     @Volatile private var eq: Equalizer? = null
     @Volatile private var sessionId: Int = 0
@@ -29,14 +35,6 @@ class EqualizerController(context: Context) {
     @Volatile private var lastError: String = ""
     @Volatile private var hasControl: Boolean = false
 
-    // 配置（内存为权威，变更即落盘）
-    private var enabled: Boolean = prefs.getBoolean(KEY_ENABLED, false)
-    private var preset: String = prefs.getString(KEY_PRESET, PRESET_FLAT) ?: PRESET_FLAT
-    private var savedBands: List<Band> = loadSavedBands()
-    // 自定义预设（0.19）：名 -> 频段曲线，持久化 KEY_CUSTOM
-    private var customPresets: LinkedHashMap<String, List<Band>> = loadCustomPresets()
-    // 最近套用的命名预设：微调变「自定义」后，「恢复当前预设」仍能回到它
-    private var basePreset: String = prefs.getString(KEY_BASE, "") ?: ""
 
     // 设备实际频段（attach 后填充）：中心频率 milliHz 列表 + 增益范围 mB
     @Volatile private var deviceCenters: List<Int> = emptyList()
@@ -120,11 +118,11 @@ class EqualizerController(context: Context) {
     private fun applyConfigLocked() {
         val e = eq ?: return
         try {
-            val levels = mappedLevels()
+            val levels = mappedLevels(store.active().bands)
             levels.forEachIndexed { index, levelMb ->
                 e.setBandLevel(index.toShort(), clampMb(levelMb).toShort())
             }
-            e.enabled = enabled
+            e.enabled = store.active().enabled
             hasControl = e.hasControl()
         } catch (ex: Exception) {
             lastError = "${ex.javaClass.simpleName}: ${ex.message ?: "套用失败"}"
@@ -136,11 +134,11 @@ class EqualizerController(context: Context) {
      * savedBands 按最接近中心频率映射到设备频段，返回与 deviceCenters
      * 等长的增益列表（mB，已 clamp）。设备频段未知时返回空。
      */
-    private fun mappedLevels(): List<Int> {
+    private fun mappedLevels(source: List<Band> = savedBands): List<Int> {
         if (deviceCenters.isEmpty()) return emptyList()
-        if (savedBands.isEmpty()) return deviceCenters.map { 0 }
+        if (source.isEmpty()) return deviceCenters.map { 0 }
         return deviceCenters.map { center ->
-            val nearest = savedBands.minByOrNull { logDistance(it.centerMilliHz, center) }
+            val nearest = source.minByOrNull { logDistance(it.centerMilliHz, center) }
             clampMb(nearest?.levelMb ?: 0)
         }
     }
@@ -169,6 +167,7 @@ class EqualizerController(context: Context) {
         savedBands = deviceCenters.mapIndexed { i, center -> Band(center, levels[i]) }
         preset = PRESET_CUSTOM
         persistLocked()
+        if (store.editingKey != store.activeKey) return stateJsonLocked()
         try {
             eq?.setBandLevel(index.toShort(), levels[index].toShort())
             eq?.let { hasControl = it.hasControl() }
@@ -243,7 +242,7 @@ class EqualizerController(context: Context) {
             else -> {
                 val rebuilt = LinkedHashMap<String, List<Band>>()
                 customPresets.forEach { (k, v) -> rebuilt[if (k == oldName) newName else k] = v }
-                customPresets = rebuilt
+                store.customPresets = rebuilt
                 if (preset == oldName) preset = newName
                 if (basePreset == oldName) basePreset = newName
                 lastError = ""
@@ -296,92 +295,24 @@ class EqualizerController(context: Context) {
     /** 恢复全部默认（0.19）：清自定义预设、关 EQ、回平直。调用方须二次确认。 */
     @Synchronized
     fun resetAll(): JSONObject {
-        customPresets.clear()
-        enabled = false
-        preset = PRESET_FLAT
-        basePreset = PRESET_FLAT
-        savedBands = deviceCenters.map { Band(it, 0) }
-        lastError = ""
-        persistLocked()
-        applyConfigLocked()
-        Log.i(TAG, "eq reset all")
-        return stateJsonLocked()
+        store.resetAllProfiles(); lastError = ""; applyConfigLocked()
+        Log.i(TAG, "eq reset all profiles"); return stateJsonLocked()
+    }
+    /** 0.26 路由切换：只换参数不重建实例/session。 */
+    @Synchronized fun onRouteChanged(key: String, label: String, confidence: String, unstable: Boolean) {
+        store.setActive(key, label, confidence, unstable); applyConfigLocked()
+        Log.i(TAG, "eq route -> $key ($confidence) preset=${store.active().preset}")
+    }
+    @Synchronized fun setEditingProfile(key: String): JSONObject { store.setEditing(key); return stateJsonLocked() }
+    @Synchronized fun setActiveProfileManual(key: String): JSONObject {
+        store.setActive(key, DeviceEqProfileStore.labelFor(key), "manual", false)
+        store.setEditing(key); applyConfigLocked(); return stateJsonLocked()
     }
 
-    /** 备份导出（0.22.0）：配置原文，含自定义预设曲线。 */
-    @Synchronized
-    fun exportJson(): JSONObject {
-        fun bandsJson(list: List<Band>): JSONArray {
-            val a = JSONArray()
-            list.forEach { b ->
-                a.put(JSONObject().put("centerMilliHz", b.centerMilliHz).put("levelMb", b.levelMb))
-            }
-            return a
-        }
-        val custom = JSONObject()
-        customPresets.forEach { (name, curve) -> custom.put(name, bandsJson(curve)) }
-        return JSONObject()
-            .put("enabled", enabled)
-            .put("preset", preset)
-            .put("basePreset", basePreset)
-            .put("bands", bandsJson(savedBands))
-            .put("customPresets", custom)
-    }
-
-    /**
-     * 备份恢复（0.22.0）：先全量校验再写 prefs+内存，非法整体拒绝不半写。
-     * merge 时自定义预设并集（同名以备份为准），其余字段以备份为准。
-     */
-    @Synchronized
-    fun restoreJson(raw: JSONObject, merge: Boolean): JSONObject {
-        fun parseBands(arr: JSONArray?): List<Band>? {
-            if (arr == null) return emptyList()
-            if (arr.length() > 32) return null
-            val out = mutableListOf<Band>()
-            for (i in 0 until arr.length()) {
-                val o = arr.optJSONObject(i) ?: return null
-                val center = o.optInt("centerMilliHz", 0)
-                if (center <= 0) return null
-                out.add(Band(center, o.optInt("levelMb", 0).coerceIn(-3000, 3000)))
-            }
-            return out
-        }
-        val newBands = parseBands(raw.optJSONArray("bands"))
-            ?: return JSONObject().put("ok", false).put("error", "EQ 频段数据不合法")
-        val newCustom = LinkedHashMap<String, List<Band>>()
-        val customObj = raw.optJSONObject("customPresets")
-        if (customObj != null) {
-            val names = customObj.keys().asSequence().toList()
-            if (names.size > MAX_CUSTOM) {
-                return JSONObject().put("ok", false).put("error", "EQ 自定义预设超过 $MAX_CUSTOM 个")
-            }
-            for (name in names) {
-                if (name.isBlank() || name.codePointCount(0, name.length) > 20) {
-                    return JSONObject().put("ok", false).put("error", "EQ 预设名不合法")
-                }
-                val curve = parseBands(customObj.optJSONArray(name))
-                if (curve.isNullOrEmpty()) {
-                    return JSONObject().put("ok", false).put("error", "EQ 预设「$name」曲线不合法")
-                }
-                newCustom[name] = curve
-            }
-        }
-        enabled = raw.optBoolean("enabled", false)
-        preset = raw.optString("preset", PRESET_FLAT).take(20).ifEmpty { PRESET_FLAT }
-        basePreset = raw.optString("basePreset", "").take(20)
-        savedBands = newBands
-        customPresets = if (merge) {
-            LinkedHashMap(customPresets).apply { putAll(newCustom) }
-        } else newCustom
-        if (customPresets.size > MAX_CUSTOM) {
-            customPresets = LinkedHashMap(
-                customPresets.entries.take(MAX_CUSTOM).associate { it.key to it.value }
-            )
-        }
-        persistLocked()
-        applyConfigLocked()
-        return JSONObject().put("ok", true).put("state", stateJsonLocked())
-    }
+    @Synchronized fun exportJson(): JSONObject = store.exportJson()
+    @Synchronized fun restoreJson(raw: JSONObject, merge: Boolean): JSONObject =
+        if (store.restoreJson(raw, merge)) { applyConfigLocked(); JSONObject().put("ok", true).put("state", stateJsonLocked()) }
+        else JSONObject().put("ok", false).put("error", "EQ 备份数据不合法")
 
     /** 原生实际状态（JS 只展示这个，不自算）。 */
     @Synchronized
@@ -393,7 +324,7 @@ class EqualizerController(context: Context) {
         val levels = mappedLevels()
         val bands = JSONArray()
         deviceCenters.forEachIndexed { index, center ->
-            val actual = try {
+            val actual = if (store.editingKey != store.activeKey) null else try {
                 e?.getBandLevel(index.toShort())?.toInt()
             } catch (ex: Exception) {
                 null
@@ -407,7 +338,7 @@ class EqualizerController(context: Context) {
         return JSONObject()
             .put("supported", supported)
             .put("attached", e != null)
-            .put("enabled", try { e?.enabled ?: enabled } catch (ex: Exception) { enabled })
+            .put("enabled", enabled)
             .put("hasControl", try { e?.hasControl() ?: hasControl } catch (ex: Exception) { hasControl })
             .put("sessionId", sessionId)
             .put("preset", preset)
@@ -416,63 +347,17 @@ class EqualizerController(context: Context) {
             .put("presets", JSONArray(PRESETS.keys.toList()))
             .put("customPresets", JSONArray(customPresets.keys.toList()))
             .put("error", lastError)
+            .put("activeKey", store.activeKey).put("editingKey", store.editingKey)
+            .put("activeLabel", store.activeLabel).put("routeConfidence", store.routeConfidence)
+            .put("identityUnstable", store.identityUnstable)
+            .put("activePreset", store.active().preset).put("activeEnabled", store.active().enabled)
+            .put("profiles", JSONArray().also { arr -> store.profiles.forEach { (k, pr) ->
+                arr.put(JSONObject().put("key", k).put("label", pr.label.ifEmpty { DeviceEqProfileStore.labelFor(k) })
+                    .put("preset", pr.preset).put("enabled", pr.enabled)
+                    .put("active", k == store.activeKey).put("editing", k == store.editingKey)) } })
     }
 
-    private fun loadSavedBands(): List<Band> {
-        val raw = prefs.getString(KEY_BANDS, null) ?: return emptyList()
-        return try {
-            val arr = JSONArray(raw)
-            (0 until arr.length()).mapNotNull { i ->
-                val o = arr.optJSONObject(i) ?: return@mapNotNull null
-                val center = o.optInt("centerMilliHz", 0)
-                if (center <= 0) null else Band(center, o.optInt("levelMb", 0))
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "eq saved bands parse failed: ${e.message}")
-            emptyList()
-        }
-    }
-
-    private fun persistLocked() {
-        val arr = JSONArray()
-        savedBands.forEach { b ->
-            arr.put(JSONObject().put("centerMilliHz", b.centerMilliHz).put("levelMb", b.levelMb))
-        }
-        val custom = JSONObject()
-        customPresets.forEach { (name, curve) ->
-            val a = JSONArray()
-            curve.forEach { b -> a.put(JSONObject().put("centerMilliHz", b.centerMilliHz).put("levelMb", b.levelMb)) }
-            custom.put(name, a)
-        }
-        prefs.edit()
-            .putBoolean(KEY_ENABLED, enabled)
-            .putString(KEY_PRESET, preset)
-            .putString(KEY_BANDS, arr.toString())
-            .putString(KEY_CUSTOM, custom.toString())
-            .putString(KEY_BASE, basePreset)
-            .apply()
-    }
-
-    private fun loadCustomPresets(): LinkedHashMap<String, List<Band>> {
-        val raw = prefs.getString(KEY_CUSTOM, null) ?: return LinkedHashMap()
-        return try {
-            val obj = JSONObject(raw)
-            val out = LinkedHashMap<String, List<Band>>()
-            obj.keys().forEach { name ->
-                val a = obj.optJSONArray(name) ?: return@forEach
-                val curve = (0 until a.length()).mapNotNull { i ->
-                    val o = a.optJSONObject(i) ?: return@mapNotNull null
-                    val center = o.optInt("centerMilliHz", 0)
-                    if (center <= 0) null else Band(center, o.optInt("levelMb", 0))
-                }
-                if (curve.isNotEmpty() && name.isNotBlank()) out[name] = curve
-            }
-            out
-        } catch (e: Exception) {
-            Log.w(TAG, "eq custom presets parse failed: ${e.message}")
-            LinkedHashMap()
-        }
-    }
+    private fun persistLocked() = store.save()
 
     companion object {
         private const val TAG = "Sonic"

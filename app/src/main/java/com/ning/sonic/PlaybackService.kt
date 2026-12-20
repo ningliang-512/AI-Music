@@ -1,5 +1,7 @@
 package com.ning.sonic
 
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.Bundle
 import android.os.Handler
@@ -203,6 +205,7 @@ class PlaybackService : MediaSessionService() {
                 }
             }
         })
+        registerEqRouteCallback()
         handler.post(sleepTick)
 
         mediaSession = MediaSession.Builder(this, player)
@@ -222,7 +225,25 @@ class PlaybackService : MediaSessionService() {
         // 正在播放时保留前台服务：划掉最近任务不中断音乐，通知栏可暂停/关闭。
     }
 
+    // 0.26 设备独立 EQ：路由监听跟随服务生命周期，400ms 防抖后按预计路由切套
+    private var eqRouteCallback: AudioDeviceCallback? = null
+    private val eqRouteCheck = Runnable {
+        val r = OutputDeviceResolver.expectedRoute(this) ?: return@Runnable // API<33 手动
+        eqController?.onRouteChanged(r.key, r.label, r.confidence, r.unstable)
+    }
+    private fun registerEqRouteCallback() {
+        val am = getSystemService(AUDIO_SERVICE) as? AudioManager ?: return
+        val cb = object : AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(d: Array<out AudioDeviceInfo>) { scheduleEqRoute() }
+            override fun onAudioDevicesRemoved(d: Array<out AudioDeviceInfo>) { scheduleEqRoute() }
+        }
+        eqRouteCallback = cb; am.registerAudioDeviceCallback(cb, handler); scheduleEqRoute()
+    }
+    private fun scheduleEqRoute() { handler.removeCallbacks(eqRouteCheck); handler.postDelayed(eqRouteCheck, 400) }
+
     override fun onDestroy() {
+        eqRouteCallback?.let { (getSystemService(AUDIO_SERVICE) as? AudioManager)?.unregisterAudioDeviceCallback(it) }
+        handler.removeCallbacks(eqRouteCheck)
         flushStatsSegment("destroy")
         handler.removeCallbacks(sleepTick)
         if (activeService === this) activeService = null

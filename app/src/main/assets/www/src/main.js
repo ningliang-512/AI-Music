@@ -374,6 +374,10 @@ async function handleAction(act, el) {
     case 'refresh-diagnostics':
       render();
       return;
+    case 'eq-edit-profile':
+      window.SonicNative?.eqSetEditingProfile?.(el.dataset.key);
+      render();
+      return;
     case 'eq-set-enabled':
       // EQ 独立桥方法：不走 load()、不中断播放、不覆盖音量
       window.SonicNative?.eqSetEnabled?.(el.dataset.on === '1');
@@ -433,7 +437,7 @@ async function handleAction(act, el) {
       return;
     }
     case 'eq-reset-all': {
-      const ok = await confirmDialog({ title: '恢复全部默认', message: '将清除全部自定义预设、关闭均衡器并回到平直，此操作不可撤销。', confirmText: '恢复默认', danger: true });
+      const ok = await confirmDialog({ title: '恢复全部默认', message: '将关闭全部输出设备的均衡器、所有曲线归零并清除全部自定义预设，此操作不可撤销。', confirmText: '恢复默认', danger: true });
       if (!ok) return;
       const st = JSON.parse(window.SonicNative?.eqResetAll?.() || '{}');
       toast(st.error || '均衡器已恢复全部默认', st.error ? 'error' : 'success');

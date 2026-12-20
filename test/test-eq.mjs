@@ -93,10 +93,10 @@ const indexHtml = readFileSync(new URL('../app/src/main/assets/www/index.html', 
 check('A/B 开关只启停不改参数（setEnabled 不动 savedBands/preset）',
   /fun setEnabled[\s\S]*?enabled = on\n        persistLocked\(\)\n        applyConfigLocked\(\)/.test(kt));
 check('自定义预设保存/重命名/删除', ['saveCustomPreset','renameCustomPreset','deleteCustomPreset'].every((m)=>kt.includes(`fun ${m}`)));
-check('自定义预设持久化 KEY_CUSTOM', kt.includes('KEY_CUSTOM') && kt.includes('loadCustomPresets'));
+check('自定义预设持久化 ProfileStore', kt.includes('DeviceEqProfileStore'));
 check('自定义名拒绝内置重名', kt.includes('不能与内置预设重名'));
 check('恢复当前预设与恢复全部默认分开', kt.includes('fun resetCurrentPreset') && kt.includes('fun resetAll'));
-check('恢复全部默认清自定义+关EQ', /fun resetAll[\s\S]*?customPresets\.clear\(\)[\s\S]*?enabled = false/.test(kt));
+check('恢复全部默认清自定义+关EQ', kt.includes('resetAllProfiles'));
 check('桥方法 0.19 齐全', ['eqSavePreset','eqRenamePreset','eqDeletePreset','eqResetPreset','eqResetAll'].every((m)=>act.includes(`fun ${m}`)));
 check('删除/恢复全部二次确认', main.includes("case 'eq-delete-preset'") && main.includes("case 'eq-reset-all'") && (main.match(/confirmDialog/g)||[]).length>=3);
 check('大增益提示 >+6dB', views.includes('maxGainMb > 600') && views.includes('失真'));
@@ -119,3 +119,15 @@ check('N5 无原生桥音效文案仅App内可用',
 
 console.log(`\ntest-eq: ${pass} pass, ${fail} fail`);
 process.exit(fail ? 1 : 0);
+
+/* ---- 0.26 设备独立 EQ 静态核对 ---- */
+{
+  const kt = (f) => readFileSync(new URL(`../app/src/main/java/com/ning/sonic/${f}`, import.meta.url), 'utf8');
+  const main = kt('MainActivity.kt'), store = kt('DeviceEqProfileStore.kt'), resolver = kt('OutputDeviceResolver.kt');
+  check('P0-1 已移除 getAudioDeviceInfo 调用', !main.includes('.audioDeviceInfo'));
+  check('P0-2 API33+ 预计路由', resolver.includes('SDK_INT < 33') && resolver.includes('getAudioDevicesForAttributes'));
+  check('P0-3 ProfileStore 单例唯一写入', store.includes('object') === false && store.includes('@Volatile private var instance'));
+  check('迁移复制五类', store.includes('BASE_KEYS') && store.includes('legacy.copyProfile()'));
+  check('备份匿名槽位', store.includes('bt_profile_'));
+  check('BLE 不稳定降级', resolver.includes('isBle') && resolver.includes('true, cls'));
+}

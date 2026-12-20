@@ -148,7 +148,7 @@ check('插件导入强制禁用+私网关+重扫',
   store.includes('.put("enabled", false)') && store.includes('.put("allowPrivateNetwork", false)')
   && store.includes('val scan = scan(codeText)'));
 check('插件导入哈希比对+回滚', store.includes('哈希与备份清单不一致') && store.includes('rolled back'));
-check('EQ 恢复校验后写', eq.includes('fun restoreJson') && eq.includes('parseBands'));
+check('EQ 恢复校验后写', eq.includes('fun restoreJson') && eq.includes('store.restoreJson'));
 
 console.log(`\n${pass} pass, ${fail} fail`);
 process.exit(fail ? 1 : 0);
