@@ -4,9 +4,14 @@
  * { version, date, added?: [], improved?: [], fixed?: [] }，每条一句话人话要点。
  * APP_VERSION 须与 app/build.gradle.kts 的 versionName 同步。
  */
-export const APP_VERSION = '0.30.0';
+export const APP_VERSION = '0.30.1';
 
 export const CHANGELOG = [
+  {
+    version: '0.30.1',
+    date: '2026-12-20',
+    fixed: ['搜索框聚焦时不再出现内层矩形框，改为外层圆角边框加柔和光晕'],
+  },
   {
     version: '0.30.0',
     date: '2026-12-20',

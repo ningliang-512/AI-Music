@@ -193,7 +193,7 @@ h1, h2, h3, p { margin: 0; }
   background: var(--input-bg);
   border: 1px solid transparent;
   border-radius: 999px;
-  transition: border-color 0.16s;
+  transition: border-color 0.16s, box-shadow 0.16s, background 0.16s;
 }
 .searchbox:focus-within { border-color: var(--line-2); background: var(--bg); }
 .searchbox .ico { color: var(--mute); width: 17px; height: 17px; }
@@ -919,7 +919,7 @@ body.sheet-open .sheet { transform: none; }
 /* 顶栏：毛玻璃 + 搜索胶囊 */
 .topbar { background: var(--bar-bg); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); border-bottom: none; }
 .searchbox { border-radius: 14px; }
-.searchbox:focus-within { border-color: var(--accent); background: var(--bg-1); }
+.searchbox:focus-within { border-color: var(--accent); background: var(--bg-1); box-shadow: 0 0 0 3px var(--accent-soft); }
 .theme-btn { background: var(--bg-1); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow-sm); }
 
 /* 页头 / hero */
@@ -1483,6 +1483,8 @@ button.eq-chip:active { background: var(--hover-2); }
 button:focus-visible, input:focus-visible, .track:focus-visible {
   outline: 2px solid var(--accent); outline-offset: 2px;
 }
+/* 0.30.1 搜索框聚焦只亮外层圆角框，内层 input 不画矩形 outline */
+.searchbox input:focus, .searchbox input:focus-visible { outline: none; box-shadow: none; }
 
 /* 0.25.1 交互反馈：去 WebView 蓝色 tap 高亮，统一自定义按压态 */
 * { -webkit-tap-highlight-color: transparent; }
