@@ -4,9 +4,14 @@
  * { version, date, added?: [], improved?: [], fixed?: [] }，每条一句话人话要点。
  * APP_VERSION 须与 app/build.gradle.kts 的 versionName 同步。
  */
-export const APP_VERSION = '0.32.0';
+export const APP_VERSION = '0.33.0';
 
 export const CHANGELOG = [
+  {
+    version: '0.33.0',
+    date: '2026-12-20',
+    added: ['听歌报告：我的→听歌统计→听歌报告，本周/本月收听时长、有效播放、听过曲目、每日分布、常听歌手/歌曲与上一周期同期对比；纯本地计算，不进备份'],
+  },
   {
     version: '0.32.0',
     date: '2026-12-20',

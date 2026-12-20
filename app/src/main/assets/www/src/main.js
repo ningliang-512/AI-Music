@@ -21,7 +21,7 @@ import {
 import { loadFeedback } from './core/recommendation-feedback.js';
 import { buildPlaylistExport, parsePlaylistImport } from './core/playlist-exchange.js';
 import {
-  discoverView, searchView, localView, favoritesView, historyView, statsView,
+  discoverView, searchView, localView, favoritesView, historyView, statsView, reportView,
   libraryView, playlistView, settingsView, playlistNavHtml,
 } from './ui/views.js';
 import { icon } from './ui/icons.js';
@@ -132,6 +132,7 @@ function buildView() {
     case 'favorites': return favoritesView();
     case 'history': return historyView();
     case 'stats': return statsView();
+    case 'report': return reportView();
     case 'library': return libraryView();
     case 'playlist': return playlistView(param);
     case 'settings': return settingsView(param);
@@ -681,6 +682,13 @@ async function handleAction(act, el) {
     }
     case 'open-stats':
       navTo('stats');
+      return;
+    case 'open-report':
+      navTo('report');
+      return;
+    case 'report-period':
+      state.reportPeriod = el.dataset.period === 'month' ? 'month' : 'week';
+      render();
       return;
     case 'clear-history': {
       if (await confirmDialog({ title: '清空播放历史', message: '将清空全部播放记录，并同步移出听歌统计。确定吗？', confirmText: '清空', danger: true })) {

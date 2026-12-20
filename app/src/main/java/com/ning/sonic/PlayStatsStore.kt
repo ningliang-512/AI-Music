@@ -221,6 +221,63 @@ class PlayStatsStore(context: Context) :
             .put("topTracks", topTracks)
     }
 
+    /** 0.33 听歌报告周期聚合：左闭右开、开始日归属、软删除排除；不改 query() 口径。 */
+    @Synchronized
+    fun queryReport(startMs: Long, endMs: Long): JSONObject {
+        val db = readableDatabase
+        val range = arrayOf(startMs.toString(), endMs.toString())
+        var totalMs = 0L; var plays = 0; var events = 0; var unique = 0
+        db.rawQuery(
+            "SELECT COALESCE(SUM(listened_ms),0), COALESCE(SUM(counted),0), COUNT(*), " +
+                "COUNT(DISTINCT track_key) FROM events WHERE deleted=0 AND started_at_ms>=? AND started_at_ms<?",
+            range
+        ).use { c -> if (c.moveToFirst()) { totalMs=c.getLong(0); plays=c.getInt(1); events=c.getInt(2); unique=c.getInt(3) } }
+        val topArtists = JSONArray()
+        db.rawQuery(
+            "SELECT artist, SUM(counted) AS plays, SUM(listened_ms) AS ms FROM events " +
+                "WHERE deleted=0 AND artist<>'' AND started_at_ms>=? AND started_at_ms<? GROUP BY artist " +
+                "ORDER BY plays DESC, ms DESC LIMIT 10", range
+        ).use { c -> while (c.moveToNext()) topArtists.put(JSONObject()
+            .put("artist", c.getString(0)).put("plays", c.getInt(1)).put("listenedMs", c.getLong(2))) }
+        // 排行标题/歌手/封面取周期内最近一次事件，不用 MAX() 拼凑
+        val latest = { col: String ->
+            "(SELECT $col FROM events e2 WHERE e2.track_key=e.track_key AND e2.deleted=0 " +
+            "AND e2.started_at_ms>=? AND e2.started_at_ms<? ORDER BY e2.started_at_ms DESC, e2.id DESC LIMIT 1)"
+        }
+        val topTracks = JSONArray()
+        db.rawQuery(
+            "SELECT e.track_key, ${latest("title")}, ${latest("artist")}, ${latest("artwork")}, " +
+                "SUM(e.counted) AS plays, SUM(e.listened_ms) AS ms, COUNT(*) AS ev FROM events e " +
+                "WHERE e.deleted=0 AND e.started_at_ms>=? AND e.started_at_ms<? GROUP BY e.track_key " +
+                "ORDER BY plays DESC, ms DESC LIMIT 10",
+            arrayOf(startMs.toString(), endMs.toString(), startMs.toString(), endMs.toString(),
+                startMs.toString(), endMs.toString(), startMs.toString(), endMs.toString())
+        ).use { c -> while (c.moveToNext()) topTracks.put(JSONObject()
+            .put("trackKey", c.getString(0)).put("title", c.getString(1) ?: "")
+            .put("artist", c.getString(2) ?: "").put("artwork", c.getString(3) ?: "")
+            .put("plays", c.getInt(4)).put("listenedMs", c.getLong(5)).put("events", c.getInt(6))) }
+        // 按天：本地时区分桶（开始日归属，跨零点不拆）
+        val byDay = sortedMapOf<Long, Long>()
+        db.rawQuery(
+            "SELECT started_at_ms, listened_ms FROM events WHERE deleted=0 AND started_at_ms>=? AND started_at_ms<?",
+            range
+        ).use { c -> while (c.moveToNext()) {
+            val cal = java.util.Calendar.getInstance().apply {
+                timeInMillis = c.getLong(0)
+                set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0)
+                set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
+            }
+            byDay[cal.timeInMillis] = (byDay[cal.timeInMillis] ?: 0L) + c.getLong(1)
+        } }
+        val daily = JSONArray()
+        byDay.forEach { (day, ms) -> daily.put(JSONObject().put("dayStartMs", day).put("listenedMs", ms)) }
+        return JSONObject().put("supported", true)
+            .put("startMs", startMs).put("endMs", endMs)
+            .put("totalListenedMs", totalMs).put("totalPlays", plays)
+            .put("totalEvents", events).put("uniqueTracks", unique)
+            .put("topArtists", topArtists).put("topTracks", topTracks).put("daily", daily)
+    }
+
     companion object {
         private const val TAG = "Sonic"
         private const val DB_NAME = "sonic_stats.db"

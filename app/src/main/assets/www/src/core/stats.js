@@ -133,6 +133,87 @@ export function aggregateStats(events, nowMs = Date.now()) {
   };
 }
 
+/* ------------------------- 0.33 听歌报告 ------------------------- */
+
+/** 本周范围：周一 00:00 至下周一 00:00（本地时区，左闭右开）。 */
+export function getWeekRange(nowMs = Date.now()) {
+  const d = new Date(nowMs); d.setHours(0, 0, 0, 0);
+  const dow = (d.getDay() + 6) % 7; // 周一=0
+  d.setDate(d.getDate() - dow);
+  const start = d.getTime();
+  const e = new Date(start); e.setDate(e.getDate() + 7);
+  return { startMs: start, endMs: e.getTime() };
+}
+
+/** 本月范围：1 日 00:00 至下月 1 日 00:00（本地时区，左闭右开）。 */
+export function getMonthRange(nowMs = Date.now()) {
+  const d = new Date(nowMs);
+  const start = new Date(d.getFullYear(), d.getMonth(), 1).getTime();
+  const end = new Date(d.getFullYear(), d.getMonth() + 1, 1).getTime();
+  return { startMs: start, endMs: end };
+}
+
+/** 上一周期同期：本周对上周同时刻、本月对上月对应日期同时刻（无对应日取月末）。 */
+export function getPreviousComparableRange(period, nowMs = Date.now()) {
+  if (period === 'month') {
+    const d = new Date(nowMs);
+    const start = new Date(d.getFullYear(), d.getMonth() - 1, 1).getTime();
+    const lastDay = new Date(d.getFullYear(), d.getMonth(), 0).getDate();
+    const end = new Date(d.getFullYear(), d.getMonth() - 1,
+      Math.min(d.getDate(), lastDay), d.getHours(), d.getMinutes(), d.getSeconds(), d.getMilliseconds()).getTime();
+    return { startMs: start, endMs: end };
+  }
+  const { startMs } = getWeekRange(nowMs);
+  const s = new Date(startMs); s.setDate(s.getDate() - 7);
+  const e = new Date(nowMs); e.setDate(e.getDate() - 7);
+  return { startMs: s.getTime(), endMs: e.getTime() };
+}
+
+export function getReportRange(period, nowMs = Date.now()) {
+  return period === 'month' ? getMonthRange(nowMs) : getWeekRange(nowMs);
+}
+
+/**
+ * 纯聚合 oracle（单测/口径对照）：与原生 queryReport 同口径——
+ * 左闭右开、开始日归属、软删除排除、track_key 去重、歌手原始字符串分组、
+ * 排行标题封面取周期内最近一次事件。
+ */
+export function aggregateReport(events, startMs, endMs) {
+  const live = (events || []).filter((e) => e && !e.deleted
+    && Number(e.startedAtMs) >= startMs && Number(e.startedAtMs) < endMs);
+  const byArtist = new Map(); const byTrack = new Map(); const byDay = new Map();
+  let totalListenedMs = 0; let totalPlays = 0;
+  for (const e of live) {
+    const ms = Math.max(0, Number(e.listenedMs) || 0);
+    const counted = e.counted ? 1 : (isEffective(ms) ? 1 : 0);
+    totalListenedMs += ms; totalPlays += counted;
+    const day = new Date(Number(e.startedAtMs)); day.setHours(0, 0, 0, 0);
+    byDay.set(day.getTime(), (byDay.get(day.getTime()) || 0) + ms);
+    if (e.artist) {
+      const a = byArtist.get(e.artist) || { artist: e.artist, plays: 0, listenedMs: 0 };
+      a.plays += counted; a.listenedMs += ms; byArtist.set(e.artist, a);
+    }
+    const key = e.trackKey || `${e.title}|${e.artist}`;
+    const t = byTrack.get(key) || { trackKey: key, title: '', artist: '', artwork: '',
+      plays: 0, listenedMs: 0, events: 0, _latest: -1 };
+    t.plays += counted; t.listenedMs += ms; t.events += 1;
+    if (Number(e.startedAtMs) >= t._latest) {
+      t._latest = Number(e.startedAtMs);
+      t.title = e.title || ''; t.artist = e.artist || ''; t.artwork = e.artwork || '';
+    }
+    byTrack.set(key, t);
+  }
+  const sortTop = (arr) => arr.sort((a, b) => b.plays - a.plays || b.listenedMs - a.listenedMs).slice(0, 10);
+  return {
+    supported: true, startMs, endMs, totalListenedMs, totalPlays,
+    totalEvents: live.length, uniqueTracks: byTrack.size,
+    topArtists: sortTop([...byArtist.values()]),
+    topTracks: sortTop([...byTrack.values()]).map(({ _latest, ...t }) => t),
+    daily: [...byDay.entries()].sort((a, b) => a[0] - b[0])
+      .map(([dayStartMs, listenedMs]) => ({ dayStartMs, listenedMs })),
+  };
+}
+
 /* ------------------------- 原生桥封装 ------------------------- */
 
 export function statsBegin(track) {
@@ -150,6 +231,13 @@ export function statsUpdateTrack(track) {
 export function statsQuery() {
   if (!nativeBridge?.statsQuery) return { supported: false };
   try { return JSON.parse(nativeBridge.statsQuery()); }
+  catch { return { supported: false }; }
+}
+
+/** 0.33 报告周期查询（独立接口，不改 statsQuery/推荐画像）。 */
+export function statsReportQuery(startMs, endMs) {
+  if (!nativeBridge?.statsReportQuery) return { supported: false };
+  try { return JSON.parse(nativeBridge.statsReportQuery(startMs, endMs)); }
   catch { return { supported: false }; }
 }
 

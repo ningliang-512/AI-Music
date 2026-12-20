@@ -1514,6 +1514,16 @@ class MainActivity : Activity() {
             JSONObject().put("supported", false).put("error", e.message ?: "statsQuery failed").toString()
         }
 
+        /** 0.33 听歌报告周期查询：复用 statsQuery 的 flush 路径，不改其返回。 */
+        @JavascriptInterface
+        fun statsReportQuery(startMs: Long, endMs: Long): String = try {
+            PlaybackService.activeService?.flushStatsSegment("report")
+            PlaybackService.activeService?.onStatsEventBegan()
+            statsStore().queryReport(startMs, endMs).toString()
+        } catch (e: Exception) {
+            JSONObject().put("supported", false).put("error", e.message ?: "statsReport failed").toString()
+        }
+
         /** 历史单删联动：软删除该曲全部事件，返回 id 列表供撤销。 */
         @JavascriptInterface
         fun statsDeleteTrack(trackKey: String): String = try {

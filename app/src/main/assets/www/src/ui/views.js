@@ -10,7 +10,7 @@ import { icon } from './icons.js';
 import { APP_VERSION, CHANGELOG } from './changelog.js';
 import { QUALITY_TIERS, normalizeTier, tierLabel } from '../core/quality.js';
 import { sourceName } from '../sources/index.js';
-import { statsQuery, formatListenMs } from '../core/stats.js';
+import { statsQuery, formatListenMs, statsReportQuery, getReportRange, getPreviousComparableRange } from '../core/stats.js';
 import { loadHealth, summarizeHealth } from '../core/source-health.js';
 import { loadDiagnostics } from '../core/playback-diagnostics.js';
 import { DAILY_REC_LABEL, HOT_REC_LABEL } from '../core/recommendation.js';
@@ -353,7 +353,7 @@ export function statsView() {
     <span class="muted">${t.plays} 次 · ${formatListenMs(t.listenedMs)}</span></div>`).join('');
   return {
     html: `
-      ${pageHeader('听歌统计', `自 ${since} 起累计（旧历史不补算）`)}
+      ${pageHeader('听歌统计', `自 ${since} 起累计（旧历史不补算）`, '<button class="btn sm" data-act="open-report">听歌报告</button>')}
       <section class="card"><div class="stats-grid">
         <div><div class="stats-num">${formatListenMs(st.totalListenedMs)}</div><div class="muted">总收听时长</div></div>
         <div><div class="stats-num">${st.totalPlays} 次</div><div class="muted">有效播放（单次听满 30 秒）</div></div>
@@ -365,6 +365,71 @@ export function statsView() {
       <section class="card"><h3>常听歌曲</h3>
         ${trackRows || '<p class="muted">还没有数据。</p>'}</section>
       <p class="muted">统计只存在本机；换源播放算同一次，倍速按实际收听时间计。删除历史条目会同步移出统计，可撤销。</p>`,
+    tracks: [],
+  };
+}
+
+/* ------------------------------ 0.33 听歌报告 ------------------------------ */
+
+export function reportView() {
+  const period = state.reportPeriod === 'month' ? 'month' : 'week';
+  const now = Date.now();
+  const range = getReportRange(period, now);
+  const rep = statsReportQuery(range.startMs, range.endMs);
+  const seg = `<div class="seg report-seg">
+    <button class="${period === 'week' ? 'on' : ''}" data-act="report-period" data-period="week">本周</button>
+    <button class="${period === 'month' ? 'on' : ''}" data-act="report-period" data-period="month">本月</button></div>`;
+  if (!rep.supported) {
+    return { html: `${pageHeader('听歌报告', '纯本地计算，不联网')}${seg}
+      ${emptyState('报告仅 App 内可用', '网页版没有原生播放事件存储')}`, tracks: [] };
+  }
+  const prevRange = getPreviousComparableRange(period, now);
+  const prev = statsReportQuery(prevRange.startMs, prevRange.endMs);
+  const label = period === 'month' ? '本月' : '本周';
+  const dailyMap = new Map((rep.daily || []).map((d) => [d.dayStartMs, d.listenedMs]));
+  const days = [];
+  for (let t = range.startMs; t < range.endMs;) {
+    const d = new Date(t); const next = new Date(d); next.setDate(next.getDate() + 1);
+    days.push({ t, ms: dailyMap.get(t) || 0, future: t > now });
+    t = next.getTime();
+  }
+  const maxDay = Math.max(1, ...days.map((d) => d.ms));
+  const dayBars = days.map((d) => {
+    const dt = new Date(d.t);
+    const name = period === 'week' ? '一二三四五六日'[(dt.getDay() + 6) % 7] : String(dt.getDate());
+    const h = d.future ? 0 : Math.max(d.ms ? 6 : 2, Math.round(d.ms / maxDay * 64));
+    return `<div class="report-day${d.future ? ' future' : ''}" title="${dt.toLocaleDateString('zh-CN')} · ${formatListenMs(d.ms)}">
+      <div class="report-bar" style="height:${h}px"></div><span>${name}</span></div>`;
+  }).join('');
+  const artistRows = (rep.topArtists || []).map((a) => `
+    <div class="stats-row"><span>${escapeHtml(a.artist)}</span>
+    <span class="muted">${a.plays} 次 · ${formatListenMs(a.listenedMs)}</span></div>`).join('');
+  const trackRows = (rep.topTracks || []).map((t) => `
+    <div class="stats-row"><span>${escapeHtml(t.title)}<span class="muted"> · ${escapeHtml(t.artist)}</span></span>
+    <span class="muted">${t.plays} 次 · ${formatListenMs(t.listenedMs)}</span></div>`).join('');
+  let compare = '';
+  if (prev.supported && prev.totalEvents > 0) {
+    const diff = (cur, old) => old > 0 ? `${cur >= old ? '+' : ''}${Math.round((cur - old) / old * 100)}%` : '—';
+    compare = `<section class="card"><h3>与上一周期同期对比（截至当前）</h3>
+      <div class="stats-row"><span>收听时长</span><span class="muted">${formatListenMs(rep.totalListenedMs)}（${diff(rep.totalListenedMs, prev.totalListenedMs)}）</span></div>
+      <div class="stats-row"><span>有效播放</span><span class="muted">${rep.totalPlays} 次（${diff(rep.totalPlays, prev.totalPlays)}）</span></div></section>`;
+  }
+  const empty = rep.totalEvents === 0;
+  return {
+    html: `
+      ${pageHeader('听歌报告', `${label} · 本地数据，截至当前`)}
+      ${seg}
+      ${empty ? emptyState('数据还在积累', `${label}还没有播放记录，听几首歌后再来看`) : `
+      <section class="card"><div class="stats-grid report-grid">
+        <div><div class="stats-num">${formatListenMs(rep.totalListenedMs)}</div><div class="muted">收听时长</div></div>
+        <div><div class="stats-num">${rep.totalPlays} 次</div><div class="muted">有效播放（听满 30 秒）</div></div>
+        <div><div class="stats-num">${rep.uniqueTracks} 首</div><div class="muted">听过曲目（按来源标识去重）</div></div>
+      </div></section>
+      <section class="card"><h3>每日收听</h3><div class="report-days">${dayBars}</div></section>
+      <section class="card"><h3>常听歌手</h3>${artistRows || '<p class="muted">还没有足够数据。</p>'}</section>
+      <section class="card"><h3>常听歌曲</h3>${trackRows || '<p class="muted">还没有足够数据。</p>'}</section>
+      ${compare}`}
+      <p class="muted">按播放开始日归属，跨零点不拆分；纯本地计算，不进备份。</p>`,
     tracks: [],
   };
 }

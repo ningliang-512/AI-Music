@@ -1560,3 +1560,11 @@ details.fold>*:last-child{margin-bottom:14px}
 .fold-title{white-space:nowrap;flex:none}
 .pr-name{white-space:nowrap}
 .pr-state{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* 0.33 听歌报告 */
+.report-seg { margin: 4px 0 12px; }
+.report-grid { grid-template-columns: 1fr 1fr 1fr; }
+.report-days { display: flex; align-items: flex-end; gap: 4px; min-height: 92px; overflow-x: auto; padding-top: 8px; }
+.report-day { flex: 1 0 18px; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 6px; font-size: 11px; color: var(--muted, #888); }
+.report-bar { width: 14px; border-radius: 4px 4px 2px 2px; background: var(--accent, #0f766e); }
+.report-day.future { opacity: .35; }
