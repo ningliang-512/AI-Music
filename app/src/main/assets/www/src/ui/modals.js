@@ -1,5 +1,5 @@
 import { state } from '../core/state.js';
-import { createPlaylist, addTrackToPlaylist } from '../core/library.js';
+import { createPlaylist, addTrackToPlaylist, addTracksToPlaylist } from '../core/library.js';
 import { escapeHtml } from '../core/utils.js';
 
 /* -------------------------------- Toast -------------------------------- */
@@ -219,6 +219,53 @@ export function openAddToPlaylist(track) {
         }
       });
       modal.querySelector('input[name="name"]')?.focus();
+    },
+  });
+}
+
+/** 0.29 批量存歌单（每日推荐「存歌单」）：复用 addTracksToPlaylist 去重批量加入。 */
+export function openSaveTracksToPlaylist(tracks, defaultName = '每日推荐') {
+  const list = tracks || [];
+  if (!list.length) { toast('没有可保存的歌曲', 'info'); return; }
+  const options = state.playlists.map((pl) => `
+    <button class="pick-item" data-pl="${escapeHtml(pl.id)}">
+      <span class="pick-name">${escapeHtml(pl.name)}</span>
+      <span class="pick-count">${pl.tracks.length} 首</span>
+    </button>`).join('');
+  openModal(`
+    <div class="modal-body">
+      <h2 class="modal-title">存入歌单</h2>
+      <p class="modal-text">共 ${list.length} 首，重复歌曲自动跳过</p>
+      <div class="pick-list">${options || '<div class="pick-empty">还没有歌单，先创建一个</div>'}</div>
+      <form class="inline-form" data-form="new-playlist-batch">
+        <input name="name" type="text" maxlength="40" value="${escapeHtml(defaultName)}" autocomplete="off">
+        <button class="btn" type="submit">新建并存入</button>
+      </form>
+      <div class="modal-actions">
+        <button type="button" class="btn ghost" data-act="modal-close">完成</button>
+      </div>
+    </div>`, {
+    onMount: (modal, close) => {
+      modal.querySelectorAll('.pick-item').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const res = addTracksToPlaylist(btn.dataset.pl, list);
+          toast(`已存入 ${res.added} 首${res.skipped ? `，跳过重复 ${res.skipped} 首` : ''}`, 'success');
+          close();
+        });
+      });
+      modal.querySelector('form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const input = modal.querySelector('input[name="name"]');
+        try {
+          const pl = createPlaylist(input.value);
+          const res = addTracksToPlaylist(pl.id, list);
+          toast(`已创建「${pl.name}」并存入 ${res.added} 首`, 'success');
+          close();
+        } catch (err) {
+          toast(err.message || '创建失败', 'error');
+          input.focus();
+        }
+      });
     },
   });
 }

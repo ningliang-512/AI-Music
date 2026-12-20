@@ -11,6 +11,7 @@ node test/test-hardening.mjs  # 0.15：播放地址不落盘/队列恢复/取链
 node test/test-quality.mjs    # 0.16：音质档位映射/降档上限/插件与 LX 档位
 node test/test-backup.mjs     # 0.22：备份白名单/敏感自检/导入校验/合并覆盖
 node test/test-review171.mjs  # 0.17.1：外链无桥/DOM XSS 转义/pending 硬限/运行时淘汰等审查落地
+node test/test-recommendation.mjs # 0.29：本地每日推荐/相似歌曲（降级/已听过滤/折叠/缓存清洗/标签）
 ```
 
 说明：

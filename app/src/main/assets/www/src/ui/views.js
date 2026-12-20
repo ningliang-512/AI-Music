@@ -12,6 +12,7 @@ import { QUALITY_TIERS, normalizeTier, tierLabel } from '../core/quality.js';
 import { sourceName } from '../sources/index.js';
 import { statsQuery, formatListenMs } from '../core/stats.js';
 import { loadHealth, summarizeHealth } from '../core/source-health.js';
+import { DAILY_REC_LABEL, HOT_REC_LABEL } from '../core/recommendation.js';
 
 function qqNativeStatus() {
   try { return JSON.parse(window.SonicNative.qqStatus()); }
@@ -67,10 +68,38 @@ function rowOpts(track, index, extra = {}) {
   };
 }
 
-function trackList(tracks, { asideFor } = {}) {
-  return `<div class="track-list">${tracks.map((t, i) => trackRowHtml(t, rowOpts(t, i, {
+function trackList(tracks, { asideFor, indexOffset = 0 } = {}) {
+  return `<div class="track-list">${tracks.map((t, i) => trackRowHtml(t, rowOpts(t, indexOffset + i, {
     aside: asideFor ? asideFor(t) : '',
   }))).join('')}</div>`;
+}
+
+/* 0.29 本地每日推荐区块：失败/空/冷启动只占本区块，不影响继续听与热门推荐 */
+function dailyRecSection() {
+  if (state.settings.localRecommendEnabled === false) return { html: '', tracks: [] };
+  const rec = state.dailyRec || { status: 'idle', tracks: [] };
+  const head = (extra = '') => sectionHead(DAILY_REC_LABEL, extra);
+  if (rec.status === 'loading' || rec.status === 'idle') {
+    return { html: `${head()}<div class="track-list">${skeletonRows(3)}</div>`, tracks: [] };
+  }
+  if (rec.status === 'cold') {
+    return {
+      html: `${head()}<p class="muted rec-note">听几首歌、收藏喜欢的歌手后，这里会按你的听歌习惯每天推荐新歌（纯本地生成，可在「我的→播放」关闭）。</p>`,
+      tracks: [],
+    };
+  }
+  if (rec.status !== 'ok' || !rec.tracks.length) {
+    return {
+      html: `${head('<button class="btn sm ghost" data-act="refresh-daily-rec">刷新</button>')}<p class="muted rec-note">今天暂时没有生成推荐，稍后点刷新重试。</p>`,
+      tracks: [],
+    };
+  }
+  const actions = `<span class="rec-actions">
+      <button class="btn sm" data-act="play-daily-rec">播放全部</button>
+      <button class="btn sm ghost" data-act="save-daily-rec">存歌单</button>
+      <button class="btn sm ghost" data-act="refresh-daily-rec">刷新</button>
+    </span>`;
+  return { html: `${head(actions)}${trackList(rec.tracks)}`, tracks: rec.tracks };
 }
 
 function sectionHead(title, extra = '') {
@@ -114,6 +143,7 @@ function sourceRows() {
 
 export function discoverView() {
   const { status, tracks, errors } = state.discover;
+  const daily = dailyRecSection();
   let body;
   if (status === 'loading') body = `<div class="track-list">${skeletonRows(8)}</div>`;
   else if (status === 'error') {
@@ -123,7 +153,7 @@ export function discoverView() {
     body = emptyState('还没有可播放的内容', '挂载本地音乐目录，或在「我的→账号与音源」配置后重试',
       '<button class="btn" data-act="mount-dir">挂载本地目录</button>');
   } else {
-    body = trackList(tracks);
+    body = trackList(tracks, { indexOffset: daily.tracks.length });
   }
 
   const recent = (state.history || []).slice(0, 8);
@@ -146,10 +176,12 @@ export function discoverView() {
         <div class="hero-sub">多音源聚合搜索与播放 · QQ / 网易云 / 波点 / 插件源</div>
       </header>
       ${recentHtml}
-      ${sectionHead('为你推荐')}
+      ${daily.html}
+      ${sectionHead(HOT_REC_LABEL)}
       ${sourceErrorsHtml(errors)}
       ${body}`,
-    tracks,
+    // 行点击按 data-index 索引 listContext：每日推荐在前、热门在后，索引须对齐
+    tracks: [...daily.tracks, ...tracks],
   };
 }
 
@@ -714,6 +746,18 @@ function playbackSection() {
         <div class="seg" role="group" aria-label="播不了时自动换源">
           <button type="button" class="${state.settings.autoFallback === false ? '' : 'on'}" data-act="set-auto-fallback" data-on="1">开</button>
           <button type="button" class="${state.settings.autoFallback === false ? 'on' : ''}" data-act="set-auto-fallback" data-on="0">关</button>
+        </div>
+      </div>
+    </section>
+    <section class="card">
+      <div class="theme-row">
+        <div class="tr-main">
+          <h3>本地每日推荐</h3>
+          <p class="muted">按本机听歌统计/收藏/历史在本机生成每日推荐与相似歌曲；生成时会把常听歌手名作为搜索词发给已启用的音源（与手动搜索相同）。关闭后不发偏好搜索。</p>
+        </div>
+        <div class="seg" role="group" aria-label="本地每日推荐">
+          <button type="button" class="${state.settings.localRecommendEnabled === false ? '' : 'on'}" data-act="set-local-recommend" data-on="1">开</button>
+          <button type="button" class="${state.settings.localRecommendEnabled === false ? 'on' : ''}" data-act="set-local-recommend" data-on="0">关</button>
         </div>
       </div>
     </section>

@@ -4,9 +4,17 @@
  * { version, date, added?: [], improved?: [], fixed?: [] }，每条一句话人话要点。
  * APP_VERSION 须与 app/build.gradle.kts 的 versionName 同步。
  */
-export const APP_VERSION = '0.28.0';
+export const APP_VERSION = '0.29.0';
 
 export const CHANGELOG = [
+  {
+    version: '0.29.0',
+    date: '2026-12-20',
+    added: [
+      '每日推荐（本地版）：发现页按你的听歌统计/收藏/历史每天生成推荐并标注理由，可播放全部/存歌单/刷新；原「为你推荐」改名「热门推荐」',
+      '发现相似歌曲：长按歌曲菜单新增，本地同歌手聚合搜索（标注本地相似）；本地推荐可在「我的→播放」关闭，关闭后不发偏好搜索',
+    ],
+  },
   {
     version: '0.28.0',
     date: '2026-12-20',

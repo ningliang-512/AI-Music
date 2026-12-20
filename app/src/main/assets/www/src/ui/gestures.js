@@ -1,12 +1,13 @@
 import { on } from '../core/bus.js';
 import {
-  player, next, prev, playNext, enqueue, playQueueAt, moveInQueue, removeFromQueue,
+  player, next, prev, playNext, enqueue, playQueueAt, moveInQueue, removeFromQueue, playTracks,
 } from '../core/player.js';
 import { isFavorite, toggleFavorite, saveQueueAsPlaylist } from '../core/library.js';
 import { escapeHtml, formatTime } from '../core/utils.js';
 import { coverHtml, badgeHtml, eqHtml } from './render.js';
-import { toast, openAddToPlaylist, promptDialog } from './modals.js';
-import { sourceName } from '../sources/index.js';
+import { toast, openAddToPlaylist, promptDialog, openModal } from './modals.js';
+import { sourceName, searchAll } from '../sources/index.js';
+import { buildSimilarTracks, SIMILAR_LABEL } from '../core/recommendation.js';
 import { openSheet, closeSheet } from './playerbar.js';
 import { buzz } from '../core/haptics.js';
 export { buzz };
@@ -60,6 +61,7 @@ export function openTrackMenu(track) {
       <button class="sm-item" data-menu="enqueue"><span class="sm-ico">☰</span>加入队列</button>
       <button class="sm-item" data-menu="fav"><span class="sm-ico">${fav ? '♥' : '♡'}</span>${fav ? '取消收藏' : '收藏'}</button>
       <button class="sm-item" data-menu="playlist"><span class="sm-ico">＋</span>添加到歌单</button>
+      <button class="sm-item" data-menu="similar"><span class="sm-ico">◎</span>发现相似歌曲<span class="sm-sub">${SIMILAR_LABEL}</span></button>
       <button class="sm-item" data-menu="info"><span class="sm-ico">ⓘ</span>来源与音质<span class="sm-sub">${escapeHtml(sourceName(track.source))} · ${escapeHtml(quality)}</span></button>
       <button class="sm-item sm-cancel" data-menu="cancel">取消</button>
     </div>`;
@@ -79,6 +81,7 @@ export function openTrackMenu(track) {
         buzz(12);
         toast(now ? '已收藏' : '已取消收藏', now ? 'success' : 'info');
       } else if (act === 'playlist') openAddToPlaylist(track);
+      else if (act === 'similar') openSimilarTracks(track);
       else if (act === 'info') {
         const alt = track.altSources?.length
           ? ` · 另有 ${track.altSources.join('/')}` : '';
@@ -88,6 +91,60 @@ export function openTrackMenu(track) {
         toast(`${sourceName(track.source)} · ${quality}${track.duration ? ` · ${formatTime(track.duration)}` : ''}${alt}${rank}`, 'info');
       }
     });
+  });
+}
+
+/* ------------------------------ 相似歌曲（0.29 本地版） ------------------------------
+   同歌手聚合搜索，不预加载：仅点菜单时请求。seq 防旧结果覆盖：
+   快速对另一首歌点相似、或关掉弹窗后，旧请求回来直接丢弃。 */
+let similarSeq = 0;
+export async function openSimilarTracks(seed) {
+  if (!seed) return;
+  const seq = ++similarSeq;
+  openModal(`
+    <div class="modal-body" data-similar-seq="${seq}">
+      <h2 class="modal-title">相似歌曲</h2>
+      <p class="modal-text">${SIMILAR_LABEL} · 与「${escapeHtml(seed.title)}」同歌手（${escapeHtml(seed.artist)}）</p>
+      <div class="track-list">${'<div class="track skeleton"><span class="track-main"><span class="sk sk-line w60"></span></span></div>'.repeat(3)}</div>
+      <div class="modal-actions"><button type="button" class="btn ghost" data-act="modal-close">关闭</button></div>
+    </div>`);
+  let result;
+  try {
+    result = await buildSimilarTracks(seed, { searchFn: searchAll });
+  } catch {
+    result = { status: 'error', tracks: [] };
+  }
+  if (seq !== similarSeq) return; // 已切到新种子，旧结果不覆盖
+  const host = document.querySelector(`[data-similar-seq="${seq}"]`);
+  if (!host) return; // 弹窗已关，不再弹出
+  const list = result.tracks || [];
+  const rows = list.length ? list.map((t, i) => `
+    <button type="button" class="pick-item" data-similar-idx="${i}">
+      <span class="pick-name">${escapeHtml(t.title)}</span>
+      <span class="pick-count">${escapeHtml(t.artist)} · ${escapeHtml(sourceName(t.source))}</span>
+    </button>`).join('')
+    : '<div class="pick-empty">没有找到同歌手的其他歌曲，换首歌试试</div>';
+  host.innerHTML = `
+    <h2 class="modal-title">相似歌曲</h2>
+    <p class="modal-text">${SIMILAR_LABEL} · 与「${escapeHtml(seed.title)}」同歌手（${escapeHtml(seed.artist)}）</p>
+    <div class="pick-list">${rows}</div>
+    <div class="modal-actions">
+      ${list.length ? '<button type="button" class="btn" data-similar-play-all="1">播放全部</button>' : ''}
+      <button type="button" class="btn ghost" data-act="modal-close">关闭</button>
+    </div>`;
+  host.querySelector('[data-act="modal-close"]')?.addEventListener('click', () => {
+    similarSeq += 1;
+    host.closest('.modal')?.parentElement && document.getElementById('scrim')?.click();
+  });
+  host.querySelectorAll('[data-similar-idx]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      playTracks(list, Number(btn.dataset.similarIdx) || 0);
+      document.getElementById('scrim')?.click();
+    });
+  });
+  host.querySelector('[data-similar-play-all]')?.addEventListener('click', () => {
+    playTracks(list, 0);
+    document.getElementById('scrim')?.click();
   });
 }
 

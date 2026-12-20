@@ -1512,3 +1512,10 @@ button:active, .btn:active, .icon-btn:active, .pick-item:active, .chip:active {
 .toasts { bottom: calc(132px + env(safe-area-inset-bottom, 0px)); pointer-events: none; }
 .toast { pointer-events: auto; }
 @media (min-width: 900px) { .toasts { bottom: 100px; } }
+
+/* 0.29 本地推荐 */
+.t-reason { display: block; font-size: 11px; color: var(--mute); margin-top: 1px; }
+.rec-note { margin: 4px 0 8px; font-size: 13px; }
+.rec-actions { display: inline-flex; gap: 6px; margin-left: auto; }
+.section-head { flex-wrap: wrap; }
+.section-head h2 { flex: none; }

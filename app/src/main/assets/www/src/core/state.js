@@ -24,6 +24,7 @@ const defaultSettings = {
   lyricOffsets: {}, // 0.20 单曲偏移 {标准化键: ms}，换源沿用
   loudnessEnabled: true, // 0.28 响度均衡开关（原生为准，JS 镜像供备份）
   loudnessStrength: 'standard', // 0.28 轻柔/标准/强力
+  localRecommendEnabled: true, // 0.29 本地每日推荐/相似歌曲（关后不发偏好搜索）
   platform: defaultPlatform,
 };
 
@@ -38,6 +39,8 @@ export const state = {
   sourceFilter: 'all',
   search: { status: 'idle', tracks: [], errors: [], seq: 0 },
   discover: { status: 'idle', tracks: [], errors: [] },
+  // 0.29 本地每日推荐：status idle/loading/ok/empty/cold/error/off
+  dailyRec: { status: 'idle', tracks: [], date: '' },
   // 0.15：读旧存量时剥离已落盘的 http/https 播放地址（过期/token 隐患），
   // 下次保存即以剥离后的形态写回；播放时重新 resolveUrl 取链。
   playlists: (storage.read('playlists', []) || []).map((pl) => ({

@@ -13,7 +13,11 @@ import {
   removeTrackFromPlaylist, clearHistory, removeHistory, restoreHistory,
   removeTracksFromPlaylist, moveTracksBetweenPlaylists, sortPlaylist, importPlaylist,
 } from './core/library.js';
-import { statsDeleteTrack, statsDeleteAll, statsRestore } from './core/stats.js';
+import { statsDeleteTrack, statsDeleteAll, statsRestore, statsQuery } from './core/stats.js';
+import {
+  buildDailyRecommendations, localDateKey, serializeRecCache, parseRecCache,
+  canManualRefresh, REC_CACHE_KEY,
+} from './core/recommendation.js';
 import { buildPlaylistExport, parsePlaylistImport } from './core/playlist-exchange.js';
 import {
   discoverView, searchView, localView, favoritesView, historyView, statsView,
@@ -24,7 +28,7 @@ import { initPlayerbar, isSheetOpen, closeSheet, openSleepModal } from './ui/pla
 import { initGestures, bindHistorySwipe, isTrackMenuOpen, closeTrackMenu, isQueueOpen, closeQueue } from './ui/gestures.js';
 import { buzz } from './core/haptics.js';
 import { initTheme, applyTheme } from './ui/theme.js';
-import { toast, promptDialog, confirmDialog, openAddToPlaylist, isModalOpen, closeModal, openModal } from './ui/modals.js';
+import { toast, promptDialog, confirmDialog, openAddToPlaylist, openSaveTracksToPlaylist, isModalOpen, closeModal, openModal } from './ui/modals.js';
 import { parseShareLink, openOutchainDialog } from './ui/outchain.js';
 import {
   importFromUrl, importConfig, registerCustomSources, removeCustomSource,
@@ -229,6 +233,52 @@ async function loadDiscover() {
   if (parseRoute().name === 'discover') render();
 }
 
+/* -------------------- 本地每日推荐（0.29，纯本地） --------------------
+   画像来自 statsQuery 聚合 + 收藏/历史，候选来自 searchAll 聚合搜索；
+   按本地日期缓存（白名单清洗），跨日刷新。失败只影响本区块，
+   不影响继续听与热门推荐。设置关闭后不发任何偏好搜索。 */
+let dailyRecSeq = 0;
+let dailyRecLastManualMs = 0;
+async function loadDailyRec({ force = false } = {}) {
+  if (state.settings.localRecommendEnabled === false) {
+    patch({ dailyRec: { status: 'off', tracks: [], date: '' } });
+    if (parseRoute().name === 'discover') render();
+    return;
+  }
+  const today = localDateKey();
+  if (!force) {
+    const cached = parseRecCache(storage.read(REC_CACHE_KEY, null), today);
+    if (cached && cached.tracks.length) {
+      cacheTracks(cached.tracks);
+      patch({ dailyRec: { status: 'ok', tracks: cached.tracks, date: today } });
+      if (parseRoute().name === 'discover') render();
+      return;
+    }
+  }
+  const seq = ++dailyRecSeq;
+  patch({ dailyRec: { status: 'loading', tracks: state.dailyRec.tracks, date: today } });
+  if (parseRoute().name === 'discover') render();
+  try {
+    const res = await buildDailyRecommendations({
+      stats: statsQuery(),
+      favorites: state.favorites,
+      history: state.history,
+      searchFn: searchAll,
+    });
+    if (seq !== dailyRecSeq) return;
+    cacheTracks(res.tracks);
+    patch({ dailyRec: { status: res.status, tracks: res.tracks, date: today } });
+    if (res.status === 'ok') {
+      try { storage.write(REC_CACHE_KEY, serializeRecCache(today, res.tracks)); }
+      catch { /* 缓存写失败不影响本次展示 */ }
+    }
+  } catch {
+    if (seq !== dailyRecSeq) return;
+    patch({ dailyRec: { status: 'error', tracks: [], date: today } });
+  }
+  if (parseRoute().name === 'discover') render();
+}
+
 /* ------------------------------ 事件委托 ------------------------------ */
 
 function trackById(id) {
@@ -236,6 +286,7 @@ function trackById(id) {
     ?? listContext.find((t) => t.id === id)
     ?? state.favorites.find((t) => t.id === id)
     ?? state.history.find((t) => t.id === id)
+    ?? (state.dailyRec.tracks || []).find((t) => t.id === id)
     ?? state.playlists.flatMap((p) => p.tracks).find((t) => t.id === id)
     ?? null;
 }
@@ -306,7 +357,31 @@ async function handleAction(act, el) {
       return;
     case 'reload-discover':
       loadDiscover();
+      loadDailyRec();
       return;
+    case 'refresh-daily-rec': {
+      const now = Date.now();
+      if (!canManualRefresh(dailyRecLastManualMs, now)) {
+        toast('刷新太频繁，稍等一分钟再试', 'info');
+        return;
+      }
+      dailyRecLastManualMs = now;
+      loadDailyRec({ force: true });
+      return;
+    }
+    case 'play-daily-rec':
+      if (state.dailyRec.tracks.length) playTracks(state.dailyRec.tracks, 0);
+      return;
+    case 'save-daily-rec':
+      openSaveTracksToPlaylist(state.dailyRec.tracks, `每日推荐 ${localDateKey()}`);
+      return;
+    case 'set-local-recommend': {
+      const on = el.dataset.on === '1';
+      updateSettings({ localRecommendEnabled: on });
+      render();
+      loadDailyRec();
+      return;
+    }
     case 'remove-custom': {
       removeCustomSource(el.dataset.id);
       toast('已移除自定义音源', 'success');
@@ -1225,6 +1300,7 @@ async function init() {
 
   render();
   loadDiscover();
+  loadDailyRec();
 
   // 已授权过则自动扫描手机曲库（MediaStore）
   if (localMediaPermission() === 'granted') {

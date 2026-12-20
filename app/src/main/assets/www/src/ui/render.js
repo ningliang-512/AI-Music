@@ -59,6 +59,7 @@ export function trackRowHtml(track, opts = {}) {
       <span class="track-main">
         <span class="t-title">${escapeHtml(track.title)}</span>
         <span class="t-sub">${accessBadgeHtml(track)}${track.qualityLabel ? `<span class="q-badge">${escapeHtml(track.qualityLabel)}</span>` : ''}<span class="t-sub-text">${escapeHtml(track.artist)}${track.album ? ` · ${escapeHtml(track.album)}` : ''}</span></span>
+        ${track.recReason ? `<span class="t-reason">${escapeHtml(track.recReason)}</span>` : ''}
       </span>
       ${badgeHtml(track.source, track.altSources?.length || 0)}
       <span class="track-dur">${track.duration ? formatTime(track.duration) : '--:--'}</span>
