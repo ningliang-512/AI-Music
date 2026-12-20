@@ -2,6 +2,7 @@ import { AppError } from '../core/utils.js';
 import { state, updateSettings, updatePlatform } from '../core/state.js';
 import { sourceList } from './index.js';
 import { createPlatformSource } from './platform/sdk.js';
+import { tokenSet, tokenGet, tokenClear } from '../core/token-store.js';
 
 /**
  * 自定义音源导入。
@@ -137,10 +138,10 @@ function buildSource(cfg) {
   const src = createPlatformSource({
     id: fullId,
     name: cfg.name,
-    requiresAuth: Boolean(cfg.token),
+    requiresAuth: Boolean(cfg.tokenConfigured),
     auth: { mode: cfg.authMode },
     headers: cfg.headers,
-    creds: () => ({ apiBase: cfg.baseUrl, token: cfg.token }),
+    creds: () => ({ apiBase: cfg.baseUrl, token: tokenGet(fullId) }),
     endpoints: { search: cfg.search.path, stream: cfg.stream?.path || null, featured: null },
     queryParam: cfg.search.queryParam,
     limitParam: cfg.search.limitParam,
@@ -173,9 +174,17 @@ export function registerCustomSources() {
 }
 
 function persist(list) {
-  updateSettings({ customSources: list });
-  list.forEach((cfg) => {
-    updatePlatform(`${PREFIX}${cfg.id}`, { apiBase: cfg.baseUrl, token: cfg.token });
+  const stored = list.map((cfg) => {
+    const { token, ...rest } = cfg;
+    // 只有本次导入的 cfg 带 token 字段才动加密存储；存量 cfg 保留原状态
+    const tokenConfigured = 'token' in cfg
+      ? (token ? tokenSet(`${PREFIX}${cfg.id}`, token) : (tokenClear(`${PREFIX}${cfg.id}`), false))
+      : Boolean(cfg.tokenConfigured);
+    return { ...rest, tokenConfigured };
+  });
+  updateSettings({ customSources: stored });
+  stored.forEach((cfg) => {
+    updatePlatform(`${PREFIX}${cfg.id}`, { apiBase: cfg.baseUrl, tokenConfigured: cfg.tokenConfigured });
   });
   registerCustomSources();
 }
@@ -227,6 +236,9 @@ export function importConfig(text) {
   }
 
   const cfg = normalizeConfig(raw);
+  if (cfg.token && !tokenSet(`${PREFIX}${cfg.id}`, cfg.token)) {
+    throw new AppError('IMPORT_TOKEN_STORE', '令牌无法存入本机加密存储，导入已取消（配置未保存）', { retriable: false });
+  }
   const list = [...(state.settings.customSources || [])];
   if (list.length >= MAX_SOURCES) {
     throw new AppError('IMPORT_LIMIT', `最多导入 ${MAX_SOURCES} 个自定义音源`, { retriable: false });
@@ -247,7 +259,8 @@ export async function importFromUrl(url) {
 export function removeCustomSource(id) {
   const list = (state.settings.customSources || []).filter((c) => c.id !== id);
   updateSettings({ customSources: list });
-  updatePlatform(`${PREFIX}${id}`, { apiBase: '', token: '' });
+  tokenClear(`${PREFIX}${id}`);
+  updatePlatform(`${PREFIX}${id}`, { apiBase: '', tokenConfigured: false });
   registerCustomSources();
 }
 

@@ -242,6 +242,12 @@ export function parseBackup(text) {
     now: Date.parse(raw.exportedAt) || Date.now(),
   });
   clean.exportedAt = str(raw.exportedAt, 40) || clean.exportedAt;
+  const rawPlatform = raw.settings?.platform || {};
+  const rawCustom = Array.isArray(raw.settings?.customSources) ? raw.settings.customSources : [];
+  clean.ignoredCredentials = Boolean(
+    Object.values(rawPlatform).some((e) => e && typeof e.token === 'string' && e.token)
+    || rawCustom.some((c) => c && typeof c.token === 'string' && c.token),
+  );
   return clean;
 }
 
@@ -258,6 +264,7 @@ export function backupSummary(b) {
     eqCustom: b.eq ? Object.keys(b.eq.customPresets).length : 0,
     plugins: b.plugins.length,
     pluginScripts: b.plugins.filter((p) => p.code).length,
+    ignoredCredentials: Boolean(b.ignoredCredentials),
   };
 }
 

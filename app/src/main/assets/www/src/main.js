@@ -2,6 +2,7 @@ import { on, debounce } from './core/bus.js';
 import { state, patch, updateSettings, updatePlatform, savePlaylists, saveFavorites, saveHistory, saveSettings } from './core/state.js';
 import { buildBackup, assertNoSensitive, parseBackup, backupSummary, mergeBackupData } from './core/backup.js';
 import { APP_VERSION } from './ui/changelog.js';
+import { tokenClear, tokenHas } from './core/token-store.js';
 import { searchAll, featuredAll, localSource, getSource } from './sources/index.js';
 import { restore, resumePending, mountDirectory, mountFiles, scanLocalMedia, requestLocalMediaPermission, localMediaPermission } from './sources/local.js';
 import * as storage from './core/storage.js';
@@ -609,6 +610,14 @@ async function handleAction(act, el) {
       toast('已退出波点登录', 'success');
       render();
       return;
+    case 'clear-platform-token': {
+      const id = el.dataset.platform;
+      tokenClear(id);
+      updatePlatform(id, { tokenConfigured: false });
+      toast('令牌已清除', 'success');
+      render();
+      return;
+    }
     case 'test-platform': {
       const src = getSource(el.dataset.platform);
       if (!src || typeof src.test !== 'function') return;
@@ -979,7 +988,7 @@ async function handleBackupImportText(text) {
     `歌单 ${sum.playlists} 个（${sum.playlistTracks} 首）· 收藏 ${sum.favorites} · 历史 ${sum.history} · 队列 ${sum.queue}`,
     `自定义音源 ${sum.customSources}（凭证需重填）· EQ 自定义预设 ${sum.eqCustom}`,
     `插件 ${sum.plugins} 个（带脚本 ${sum.pluginScripts}，恢复后保持禁用）`,
-    '登录凭证与播放地址不在备份内，不受影响。',
+    sum.ignoredCredentials ? '备份内含凭证字段，已按规则忽略（不恢复令牌），现有凭证不受影响。' : '登录凭证与播放地址不在备份内，不受影响。',
   ].join('\n');
   let mode = null;
   if (await confirmDialog({ title: '导入备份（合并）', message: `${preview}\n\n合并：与现有收藏/歌单/历史去重合并，设置以备份为准。`, confirmText: '合并导入' })) {
@@ -1023,9 +1032,10 @@ async function handleBackupImportText(text) {
     });
     // 自定义音源凭证槽位：已有令牌保留，新源留空待填
     (state.settings.customSources || []).forEach((cfg) => {
-      const existing = keepPlatform[`custom_${cfg.id}`];
+      const configured = tokenHas(`custom_${cfg.id}`);
+      cfg.tokenConfigured = configured;
       updatePlatform(`custom_${cfg.id}`, {
-        apiBase: cfg.baseUrl, token: existing?.token || '',
+        apiBase: cfg.baseUrl, tokenConfigured: configured,
       });
     });
     registerCustomSources();
@@ -1216,10 +1226,12 @@ function bindEvents() {
       const id = platformForm.dataset.platform;
       const apiBase = platformForm.querySelector('[name="apiBase"]').value.trim();
       const token = platformForm.querySelector('[name="token"]').value.trim();
-      updatePlatform(id, { apiBase, token });
-      toast(apiBase && token ? '平台配置已保存' : '已清空该平台配置', 'success');
+      if (token) updatePlatform(id, { apiBase, token });
+      else updatePlatform(id, { apiBase });
+      const configured = Boolean(state.settings.platform?.[id]?.tokenConfigured);
+      toast(apiBase && configured ? '平台配置已保存（令牌加密存储）' : '已保存（未配置令牌）', 'success');
       render();
-      if (apiBase && token) loadDiscover();
+      if (apiBase && configured) loadDiscover();
     }
   });
 

@@ -40,14 +40,14 @@ const SOURCE_STATUS = {
     if (isNativeShell) {
       return neteaseNativeStatus().loggedIn ? '已登录' : '未登录 · 免费曲可用';
     }
-    return state.settings.platform?.netease?.token ? '已配置凭证' : '未配置凭证';
+    return state.settings.platform?.netease?.tokenConfigured ? '已配置凭证' : '未配置凭证';
   },
   qqmusic: () => {
     if (isNativeShell) {
       const st = qqNativeStatus();
       return st.loggedIn ? `已登录${st.account ? `（${st.account}）` : ''}` : '未登录';
     }
-    return state.settings.platform?.qqmusic?.token ? '已配置凭证' : '未配置凭证';
+    return state.settings.platform?.qqmusic?.tokenConfigured ? '已配置凭证' : '未配置凭证';
   },
   bodian: () => {
     if (isNativeShell) {
@@ -56,7 +56,7 @@ const SOURCE_STATUS = {
     }
     return '未登录 · 免费曲可用';
   },
-  kugou: () => (state.settings.platform?.kugou?.token ? '已配置凭证' : '未配置凭证'),
+  kugou: () => (state.settings.platform?.kugou?.tokenConfigured ? '已配置凭证' : '未配置凭证'),
   demo: () => '离线合成音源',
 };
 
@@ -567,7 +567,7 @@ function platformSection() {
       </div>`;
     }
     const creds = state.settings.platform?.[p.id] || {};
-    const ready = Boolean(creds.apiBase && creds.token);
+    const ready = Boolean(creds.apiBase && creds.tokenConfigured);
     return `
       <form class="platform-row" data-form="platform" data-platform="${p.id}">
         <div class="pr-head">
@@ -580,8 +580,9 @@ function platformSection() {
         <details class="pr-note" ${ready ? '' : ''}><summary>${ready ? '修改配置' : '填写配置'}</summary>
         <div class="pr-inputs">
           <input name="apiBase" type="url" placeholder="API Base（合作方提供）" value="${escapeHtml(creds.apiBase || '')}" autocomplete="off">
-          <input name="token" type="password" placeholder="Access Token" value="${escapeHtml(creds.token || '')}" autocomplete="off">
+          <input name="token" type="password" placeholder="${creds.tokenConfigured ? '令牌已配置（加密存储），留空不改' : 'Access Token'}" value="" autocomplete="off">
           <button class="btn sm" type="submit">保存</button>
+          ${creds.tokenConfigured ? `<button class="btn sm ghost danger" type="button" data-act="clear-platform-token" data-platform="${p.id}">清除令牌</button>` : ''}
         </div></details>
       </form>`;
   }).join('');

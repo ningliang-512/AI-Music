@@ -1,11 +1,13 @@
 import { emit } from './bus.js';
 import * as storage from './storage.js';
 import { stripStoredAudioUrl } from './utils.js';
+import { migrateLegacyTokens, tokenSet, tokenClear } from './token-store.js';
 
+// 0.34.1：令牌不进 settings/localStorage，只留 tokenConfigured 状态位
 const defaultPlatform = {
-  netease: { apiBase: '', token: '' },
-  qq: { apiBase: '', token: '' },
-  kugou: { apiBase: '', token: '' },
+  netease: { apiBase: '', tokenConfigured: false },
+  qq: { apiBase: '', tokenConfigured: false },
+  kugou: { apiBase: '', tokenConfigured: false },
 };
 
 const defaultSettings = {
@@ -66,6 +68,11 @@ export const state = {
   local: { mounted: false, count: 0, name: '', mediaCount: 0, mediaPermission: 'unknown' },
 };
 
+// 0.34.1：旧版明文令牌迁入加密存储并从落盘 settings 剥离（一次性）
+if (migrateLegacyTokens(state.settings)) {
+  try { storage.write('settings', state.settings); } catch { /* 下次保存再剥离 */ }
+}
+
 /** 浅合并状态并广播 */
 export function patch(partial) {
   Object.assign(state, partial);
@@ -85,6 +92,7 @@ export function saveHistory() {
 }
 
 export function saveSettings() {
+  migrateLegacyTokens(state.settings); // 兜底：token 永不落盘
   storage.write('settings', state.settings);
 }
 
@@ -100,8 +108,13 @@ export function updateSettings(partial) {
 
 /** 平台凭证按音源局部更新，避免浅合并把整个 platform 覆盖掉 */
 export function updatePlatform(id, partial) {
-  const current = state.settings.platform[id] || { apiBase: '', token: '' };
-  state.settings.platform[id] = { ...current, ...partial };
+  const current = state.settings.platform[id] || { apiBase: '', tokenConfigured: false };
+  const next = { ...current, ...partial };
+  if ('token' in next) {
+    next.tokenConfigured = next.token ? tokenSet(id, next.token) : (tokenClear(id), false);
+    delete next.token;
+  }
+  state.settings.platform[id] = next;
   try {
     saveSettings();
   } catch (err) {

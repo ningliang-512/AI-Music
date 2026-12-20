@@ -1,3 +1,5 @@
+@file:OptIn(androidx.media3.common.util.UnstableApi::class)
+
 package com.ning.sonic
 
 import android.Manifest
@@ -31,6 +33,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import androidx.media3.common.util.UnstableApi
 import androidx.webkit.WebViewAssetLoader
 import com.google.common.util.concurrent.MoreExecutors
 import org.json.JSONObject
@@ -1049,6 +1052,26 @@ class MainActivity : Activity() {
                 controller?.clearMediaItems()
             }
         }
+
+        // 0.34.1 自定义/平台令牌桥：本体存 Keystore 加密存储，settings 只留状态位。
+        private fun validTokenId(id: String): Boolean =
+            id.matches(Regex("^[A-Za-z0-9_-]{1,48}$"))
+
+        @JavascriptInterface
+        fun customTokenSet(id: String, token: String): Boolean =
+            validTokenId(id) && CredentialStore.saveToken(this@MainActivity, id, token)
+
+        @JavascriptInterface
+        fun customTokenGet(id: String): String =
+            if (validTokenId(id)) CredentialStore.token(this@MainActivity, id) else ""
+
+        @JavascriptInterface
+        fun customTokenHas(id: String): Boolean =
+            validTokenId(id) && CredentialStore.hasToken(this@MainActivity, id)
+
+        @JavascriptInterface
+        fun customTokenClear(id: String): Boolean =
+            validTokenId(id) && CredentialStore.clearToken(this@MainActivity, id)
 
         /** 打开 QQ 音乐应用内登录页（凭证只落 Keystore 加密存储，不经 JS）。 */
         @JavascriptInterface

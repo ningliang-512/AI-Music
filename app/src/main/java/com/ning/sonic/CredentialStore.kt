@@ -105,6 +105,34 @@ object CredentialStore {
     fun cookies(context: Context, source: String): Map<String, String> =
         loadAll(context)[source]?.toMap() ?: emptyMap()
 
+    // 0.34.1 自定义/平台音源令牌：与登录 Cookie 同一加密存储，键加前缀隔离。
+    // 明文只在内存短暂存在；JS 桥取用时回传拼请求头，不落 WebView 存储。
+    private fun tokenKey(id: String) = "customtoken:$id"
+
+    @Synchronized
+    fun saveToken(context: Context, id: String, token: String): Boolean {
+        if (id.isBlank() || token.isBlank()) return false
+        return try {
+            loadAll(context)[tokenKey(id)] = mutableMapOf("token" to token)
+            persist(context)
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    fun token(context: Context, id: String): String =
+        loadAll(context)[tokenKey(id)]?.get("token") ?: ""
+
+    fun hasToken(context: Context, id: String): Boolean = token(context, id).isNotEmpty()
+
+    @Synchronized
+    fun clearToken(context: Context, id: String): Boolean {
+        loadAll(context).remove(tokenKey(id))
+        persist(context)
+        return true
+    }
+
     /** 退出登录：清掉该音源全部凭证。 */
     @Synchronized
     fun clear(context: Context, source: String) {

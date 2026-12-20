@@ -59,6 +59,7 @@ export const ERROR_GUIDANCE = {
   IMPORT_LIMIT: ['导入超出大小/数量上限', '拆分后重试'],
   IMPORT_PARSE: ['导入文件解析失败', '确认文件格式后重试'],
   IMPORT_PLUGIN: ['插件导入失败', '确认插件文件后重试'],
+  IMPORT_TOKEN_STORE: ['令牌无法存入加密存储', '导入已取消，检查设备存储后重试'],
   STORAGE_QUOTA: ['本地存储空间不足', '清理数据后重试'],
   STORAGE_UNAVAILABLE: ['本地存储不可用', '重启应用后重试'],
   STORAGE_WRITE: ['本地数据写入失败', '重启应用后重试'],

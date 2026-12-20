@@ -1,5 +1,6 @@
 import { fetchJson, makeTrack, AppError } from '../../core/utils.js';
 import { state } from '../../core/state.js';
+import { tokenGet } from '../../core/token-store.js';
 
 /**
  * 平台接入 SDK（网易云 / QQ 音乐 / 酷狗）。
@@ -16,12 +17,13 @@ const MIN_INTERVAL_MS = 220;
 const lastCallAt = new Map();
 
 export function getCreds(platformId) {
-  return state.settings.platform?.[platformId] || { apiBase: '', token: '' };
+  const entry = state.settings.platform?.[platformId] || {};
+  return { apiBase: entry.apiBase || '', token: tokenGet(platformId) };
 }
 
 export function hasCreds(platformId) {
-  const c = getCreds(platformId);
-  return Boolean(c.apiBase && c.token);
+  const entry = state.settings.platform?.[platformId] || {};
+  return Boolean(entry.apiBase && entry.tokenConfigured);
 }
 
 /** 按 'a.b.0.c' 形式的路径取值，兼容数组下标 */
