@@ -367,6 +367,21 @@ async function handleAction(act, el) {
       updateSettings({ autoFallback: el.dataset.on === '1' });
       render();
       return;
+    case 'set-loudness':
+      updateSettings({ loudnessEnabled: el.dataset.on === '1' });
+      window.SonicNative?.loudnessSetEnabled?.(el.dataset.on === '1');
+      render();
+      return;
+    case 'set-loudness-strength':
+      updateSettings({ loudnessStrength: el.dataset.strength });
+      window.SonicNative?.loudnessSetStrength?.(el.dataset.strength);
+      render();
+      return;
+    case 'loudness-clear-cache':
+      window.SonicNative?.loudnessClearCache?.();
+      toast('已清除已学增益，将重新学习', 'success');
+      render();
+      return;
     case 'set-quality-tier':
       // 下一首生效：当前曲不中断重取链，避免播放中途卡顿/进度跳变
       updateSettings({ qualityTier: el.dataset.tier });

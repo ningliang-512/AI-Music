@@ -17,7 +17,7 @@ export const BACKUP_APP = 'sonic';
 const SETTINGS_WHITELIST = [
   'theme', 'volume', 'muted', 'shuffle', 'repeat', 'autoFallback',
   'qualityTier', 'playbackSpeed', 'lyricFontIndex', 'lyricOffsetMs',
-  'lyricBilingual', 'lyricOffsets',
+  'lyricBilingual', 'lyricOffsets', 'loudnessEnabled', 'loudnessStrength',
 ];
 
 const TRACK_WHITELIST = [

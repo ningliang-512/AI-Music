@@ -187,6 +187,9 @@ async function nativeLoad(track, url, autoplay, seq, signal, startPosition = 0, 
     headers: track.headers || undefined,
     quality: track.qualityLabel || '',
     source: track.source || '',
+    // 0.28 响度均衡：缓存键与时长（换源键不同，不复用原增益）
+    loudnessKey: track.source && track.sourceId != null ? `${track.source}:${track.sourceId}` : '',
+    durationMs: Math.round((track.duration || 0) * 1000),
   }));
 }
 

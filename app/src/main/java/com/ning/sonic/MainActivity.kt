@@ -700,6 +700,10 @@ class MainActivity : Activity() {
                 loadStartElapsedMs = android.os.SystemClock.elapsedRealtime()
                 loadSourceLabel = obj.optString("source")
                 val startMs = obj.optLong("startPositionMs", 0L)
+                // 0.28 响度：曲目键=source:sourceId（换源不复用缓存），时长供覆盖率
+                PlaybackService.loudnessProcessor?.onTrack(
+                    obj.optString("loudnessKey"), obj.optLong("durationMs", 0L), startMs
+                )
                 if (startMs > 0) c.setMediaItem(item, startMs) else c.setMediaItem(item)
                 c.prepare()
                 // 0.20 T3：load 只传用户基值给单写入点，绝不直写 controller.volume
@@ -737,8 +741,31 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun seekTo(positionMs: Long) {
+            PlaybackService.loudnessProcessor?.onSeek(positionMs.coerceAtLeast(0))
             runOnUiThread { controller?.seekTo(positionMs.coerceAtLeast(0)) }
         }
+
+        /* -------- 0.28 响度均衡 -------- */
+
+        @JavascriptInterface
+        fun loudnessState(): String =
+            (PlaybackService.loudnessProcessor?.stateJson()
+                ?: JSONObject().put("supported", false)).toString()
+
+        @JavascriptInterface
+        fun loudnessSetEnabled(enabled: Boolean): String =
+            (PlaybackService.loudnessProcessor?.setEnabled(enabled)
+                ?: JSONObject().put("supported", false)).toString()
+
+        @JavascriptInterface
+        fun loudnessSetStrength(strength: String): String =
+            (PlaybackService.loudnessProcessor?.setStrength(strength)
+                ?: JSONObject().put("supported", false)).toString()
+
+        @JavascriptInterface
+        fun loudnessClearCache(): String =
+            (PlaybackService.loudnessProcessor?.clearCache()
+                ?: JSONObject().put("supported", false)).toString()
 
         /** 0.20 T3：只传用户基值，实际音量由服务单写入点 userBase×fade 决定。 */
         @JavascriptInterface

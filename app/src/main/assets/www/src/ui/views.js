@@ -730,6 +730,25 @@ function playbackSection() {
         </div>
       </div>
     </section>
+    <section class="card">
+      <div class="theme-row">
+        <div class="tr-main">
+          <h3>响度均衡</h3>
+          <p class="muted">${escapeHtml(loudnessStatusText())}</p>
+        </div>
+        <div class="seg" role="group" aria-label="响度均衡开关">
+          <button type="button" class="${state.settings.loudnessEnabled === false ? '' : 'on'}" data-act="set-loudness" data-on="1">开</button>
+          <button type="button" class="${state.settings.loudnessEnabled === false ? 'on' : ''}" data-act="set-loudness" data-on="0">关</button>
+        </div>
+      </div>
+      <div class="theme-row">
+        <div class="tr-main"><h3>均衡强度</h3><p class="muted">首次播放边听边学，播完大半后记住增益；增益缓存只存本机，不进备份。</p></div>
+        <div class="seg" role="group" aria-label="响度均衡强度">
+          ${[['gentle', '轻柔'], ['standard', '标准'], ['strong', '强力']].map(([id, label]) => `<button type="button" class="${(state.settings.loudnessStrength || 'standard') === id ? 'on' : ''}" data-act="set-loudness-strength" data-strength="${id}">${label}</button>`).join('')}
+        </div>
+      </div>
+      <div class="row-actions"><button type="button" class="chip" data-act="loudness-clear-cache">清除已学增益</button></div>
+    </section>
     <div class="menu-card">
       ${menuRow({ nav: 'settings/eq', ico: 'sliders', cls: 'g-eq', title: '均衡器', sub: eqStatusText(eqStateSafe()) })}
       ${menuRow({ nav: 'settings/diagnostics', ico: 'info', cls: 'g-play', title: '音频诊断', sub: '实际音质 · 解码器 · 输出设备' })}
@@ -738,6 +757,18 @@ function playbackSection() {
 
 /* ------------------------------ EQ 均衡器（0.18.0） ------------------------------
    状态只认原生 eqState() 实际值，JS 不自算增益/预设。 */
+
+function loudnessStatusText() {
+  const bridge = typeof window !== 'undefined' ? window.SonicNative : null;
+  if (!bridge?.loudnessState) return '当前环境不支持（网页版），播放不受影响。';
+  try {
+    const s = JSON.parse(bridge.loudnessState());
+    if (!s.supported) return '播放服务未启动，播放一首后生效。';
+    if (!s.enabled) return '已关闭，恢复原始音量。';
+    const m = s.measuredDb == null ? '学习中' : `${s.measuredDb} dB，补偿 ${s.gainDb > 0 ? '+' : ''}${s.gainDb} dB${s.cached ? '（已记住）' : ''}`;
+    return `目标 ${s.targetDb} dB · ${m} · 已学 ${s.cacheCount} 首`;
+  } catch { return '状态读取失败，播放不受影响。'; }
+}
 
 function eqStateSafe() {
   const bridge = typeof window !== 'undefined' ? window.SonicNative : null;

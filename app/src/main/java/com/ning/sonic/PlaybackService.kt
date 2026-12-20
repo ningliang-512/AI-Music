@@ -14,6 +14,9 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.analytics.AnalyticsListener
@@ -110,7 +113,24 @@ class PlaybackService : MediaSessionService() {
             )
             .build()
 
+        // 0.28 响度均衡：自定义处理链（用户处理器在倍速 Sonic 之前）。
+        // 关闭时处理器 isActive=false 直通，不影响 offload/passthrough。
+        val loudness = LoudnessProcessor(this)
+        loudnessProcessor = loudness
+        val renderersFactory = object : DefaultRenderersFactory(this) {
+            override fun buildAudioSink(
+                context: android.content.Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink = DefaultAudioSink.Builder(context)
+                .setEnableFloatOutput(enableFloatOutput)
+                .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                .setAudioProcessors(arrayOf(loudness))
+                .build()
+        }
+
         val player = ExoPlayer.Builder(this)
+            .setRenderersFactory(renderersFactory)
             .setLoadControl(loadControl)
             .setMediaSourceFactory(DefaultMediaSourceFactory(resolvingFactory))
             .setAudioAttributes(
@@ -167,6 +187,16 @@ class PlaybackService : MediaSessionService() {
 
             // 0.18：audio session 变化时 EQ 重挂并重套配置（蓝牙断连暂停
             // 不触发 session 变化，不重建 EQ）
+            override fun onAudioUnderrun(
+                eventTime: AnalyticsListener.EventTime,
+                bufferSize: Int,
+                bufferSizeMs: Long,
+                elapsedSinceLastFeedMs: Long
+            ) {
+                loudnessProcessor?.let { it.underruns++ }
+                Log.w(TAG, "audio underrun bufferMs=$bufferSizeMs sinceFeedMs=$elapsedSinceLastFeedMs")
+            }
+
             override fun onAudioSessionIdChanged(
                 eventTime: AnalyticsListener.EventTime,
                 audioSessionId: Int
@@ -619,6 +649,10 @@ class PlaybackService : MediaSessionService() {
          */
         @Volatile
         var activeEqController: EqualizerController? = null
+
+        /** 0.28 响度处理器通道（服务持有，桥方法经此访问）。 */
+        @Volatile
+        var loudnessProcessor: LoudnessProcessor? = null
 
         /**
          * 通知栏上一首/下一首的转发通道。Activity 存活时注册；

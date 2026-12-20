@@ -22,6 +22,8 @@ const defaultSettings = {
   lyricOffsetMs: 200, // 0.20 全局歌词偏移，默认含原 +0.2s 基线
   lyricBilingual: true, // 0.20 双语副行开关
   lyricOffsets: {}, // 0.20 单曲偏移 {标准化键: ms}，换源沿用
+  loudnessEnabled: true, // 0.28 响度均衡开关（原生为准，JS 镜像供备份）
+  loudnessStrength: 'standard', // 0.28 轻柔/标准/强力
   platform: defaultPlatform,
 };
 

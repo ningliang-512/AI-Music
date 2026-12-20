@@ -4,9 +4,14 @@
  * { version, date, added?: [], improved?: [], fixed?: [] }，每条一句话人话要点。
  * APP_VERSION 须与 app/build.gradle.kts 的 versionName 同步。
  */
-export const APP_VERSION = '0.27.0';
+export const APP_VERSION = '0.28.0';
 
 export const CHANGELOG = [
+  {
+    version: '0.28.0',
+    date: '2026-12-20',
+    added: ['响度均衡：不同歌曲音量自动拉齐（我的→播放，可关/三档强度），首次播放边听边学、之后记住增益'],
+  },
   {
     version: '0.27.0',
     date: '2026-12-20',
