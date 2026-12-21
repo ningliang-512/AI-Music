@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.48.1 - 2026-12-21
+
+- [修复] 长按菜单割裂感：遮罩与菜单统一 280ms 同曲线（var(--ease)）同起同止，closeTrackMenu/closeQueue 延时 200/220ms→300ms 不再动画未走完节点消失，入场双层 rAF 保证初始态先绘制，菜单 will-change/transform-origin 补齐；队列 sheet 共用同一套类同步受益
+- [修复] 菜单文字挤压：标签包 .sm-label nowrap 不换行，.sm-sub 单行省略号右对齐，长歌手名不再多行溢出；.sm-item 统一 min-height 行高
+
 ## 0.48.0 - 2026-12-21
 
 - [新增] Aoi DNA 第 1 步（只记录、不算亲和度、不改播放行为/UI）：播放事件库 DB v1→v2 单步 ALTER 加 end_reason/entry_id/access/end_position_ms 四列（旧行 end_reason/access 保持 NULL、统计口径不变）；每次逻辑播放结束记录终止原因九种——completed（自然播完含单曲循环重播/列表循环绕回）、manual_next/manual_prev（通知栏/锁屏/耳机键/UI 主动切歌，上一首重启当前曲不结束事件）、manual_select（主动点播新曲）、interrupted（暂停超过 10 秒后切歌/选歌）、error_skip（试听截断/取链或播放失败跳过，委托换源成功沿用同事件不算）、sleep_stop（睡眠定时全部入口）、queue_end（播到队列末尾停止）、unknown（进程被杀/服务销毁未收尾，下次启动回填非当前孤儿事件）；finalize 幂等不覆盖先行原因，写结束位置（播完为时长）并打一行日志

@@ -4,9 +4,14 @@
  * { version, date, added?: [], improved?: [], fixed?: [] }，每条一句话人话要点。
  * APP_VERSION 须与 app/build.gradle.kts 的 versionName 同步。
  */
-export const APP_VERSION = '0.48.0';
+export const APP_VERSION = '0.48.1';
 
 export const CHANGELOG = [
+  {
+    version: '0.48.1',
+    date: '2026-12-21',
+    fixed: ['长按菜单动画一体滑入：遮罩渐暗与菜单滑入同起同止，收起不再瞬间消失；长歌手名说明单行省略，菜单行高统一不挤压'],
+  },
   {
     version: '0.48.0',
     date: '2026-12-21',

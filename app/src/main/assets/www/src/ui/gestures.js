@@ -31,7 +31,7 @@ export function closeTrackMenu() {
   const el = menuRoot;
   menuRoot = null;
   el.classList.remove('show');
-  setTimeout(() => el.remove(), 200);
+  setTimeout(() => el.remove(), 300);
 }
 
 export function isTrackMenuOpen() { return menuRoot !== null; }
@@ -58,20 +58,20 @@ export function openTrackMenu(track) {
           <span class="sm-badges">${badgeHtml(track.source)}<span class="badge">${escapeHtml(quality)}</span>${track.duration ? `<span class="badge">${formatTime(track.duration)}</span>` : ''}</span>
         </span>
       </div>
-      <button class="sm-item" data-menu="next"><span class="sm-ico">⏭</span>下一首播放</button>
-      <button class="sm-item" data-menu="enqueue"><span class="sm-ico">☰</span>加入队列</button>
-      <button class="sm-item" data-menu="fav"><span class="sm-ico">${fav ? '♥' : '♡'}</span>${fav ? '取消收藏' : '收藏'}</button>
-      <button class="sm-item" data-menu="playlist"><span class="sm-ico">＋</span>添加到歌单</button>
-      <button class="sm-item" data-menu="similar"><span class="sm-ico">◎</span>发现相似歌曲<span class="sm-sub">${SIMILAR_LABEL}</span></button>
-      <button class="sm-item" data-menu="more-like"><span class="sm-ico">✦</span>多来点类似<span class="sm-sub">推荐更多 ${escapeHtml(track.artist)}</span></button>
-      <button class="sm-item" data-menu="dislike"><span class="sm-ico">⊘</span>不喜欢这首<span class="sm-sub">90 天内不再推荐</span></button>
-      <button class="sm-item" data-menu="less-artist"><span class="sm-ico">－</span>少推荐这个歌手<span class="sm-sub">90 天内减少 ${escapeHtml(track.artist)}</span></button>
-      <button class="sm-item" data-menu="info"><span class="sm-ico">ⓘ</span>来源与音质<span class="sm-sub">${escapeHtml(sourceName(track.source))} · ${escapeHtml(quality)}</span></button>
-      <button class="sm-item sm-cancel" data-menu="cancel">取消</button>
+      <button class="sm-item" data-menu="next"><span class="sm-ico">⏭</span><span class="sm-label">下一首播放</span></button>
+      <button class="sm-item" data-menu="enqueue"><span class="sm-ico">☰</span><span class="sm-label">加入队列</span></button>
+      <button class="sm-item" data-menu="fav"><span class="sm-ico">${fav ? '♥' : '♡'}</span><span class="sm-label">${fav ? '取消收藏' : '收藏'}</span></button>
+      <button class="sm-item" data-menu="playlist"><span class="sm-ico">＋</span><span class="sm-label">添加到歌单</span></button>
+      <button class="sm-item" data-menu="similar"><span class="sm-ico">◎</span><span class="sm-label">发现相似歌曲</span><span class="sm-sub">${SIMILAR_LABEL}</span></button>
+      <button class="sm-item" data-menu="more-like"><span class="sm-ico">✦</span><span class="sm-label">多来点类似</span><span class="sm-sub">推荐更多 ${escapeHtml(track.artist)}</span></button>
+      <button class="sm-item" data-menu="dislike"><span class="sm-ico">⊘</span><span class="sm-label">不喜欢这首</span><span class="sm-sub">90 天内不再推荐</span></button>
+      <button class="sm-item" data-menu="less-artist"><span class="sm-ico">－</span><span class="sm-label">少推荐这个歌手</span><span class="sm-sub">90 天内减少 ${escapeHtml(track.artist)}</span></button>
+      <button class="sm-item" data-menu="info"><span class="sm-ico">ⓘ</span><span class="sm-label">来源与音质</span><span class="sm-sub">${escapeHtml(sourceName(track.source))} · ${escapeHtml(quality)}</span></button>
+      <button class="sm-item sm-cancel" data-menu="cancel"><span class="sm-label">取消</span></button>
     </div>`;
   document.body.appendChild(root);
   menuRoot = root;
-  requestAnimationFrame(() => root.classList.add('show'));
+  requestAnimationFrame(() => requestAnimationFrame(() => root.classList.add('show')));
 
   root.querySelector('.sheet-menu-scrim').addEventListener('click', closeTrackMenu);
   root.querySelectorAll('[data-menu]').forEach((btn) => {
@@ -201,7 +201,7 @@ export function closeQueue() {
   const el = queueRoot;
   queueRoot = null;
   el.classList.remove('show');
-  setTimeout(() => el.remove(), 220);
+  setTimeout(() => el.remove(), 300);
 }
 
 export function isQueueOpen() { return queueRoot !== null; }
@@ -226,7 +226,7 @@ export function openQueue() {
   document.body.appendChild(root);
   queueRoot = root;
   renderQueueList();
-  requestAnimationFrame(() => root.classList.add('show'));
+  requestAnimationFrame(() => requestAnimationFrame(() => root.classList.add('show')));
   root.querySelector('.sheet-menu-scrim').addEventListener('click', closeQueue);
   root.querySelector('.q-close').addEventListener('click', closeQueue);
   root.querySelector('.q-save').addEventListener('click', async () => {

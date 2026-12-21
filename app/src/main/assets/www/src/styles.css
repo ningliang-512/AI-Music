@@ -1188,7 +1188,7 @@ body.is-playing .sheet-art::before { animation: artBreathe 3.6s ease-in-out infi
 }
 .sheet-menu-scrim {
   position: absolute; inset: 0; background: var(--scrim);
-  opacity: 0; transition: opacity 0.2s;
+  opacity: 0; transition: opacity 0.28s var(--ease);
 }
 .sheet-menu, .queue-sheet {
   position: relative; z-index: 1;
@@ -1196,7 +1196,8 @@ body.is-playing .sheet-art::before { animation: artBreathe 3.6s ease-in-out infi
   border-radius: 22px 22px 0 0; border-top: 1px solid var(--line);
   box-shadow: var(--shadow);
   padding: 8px calc(14px + var(--safe-right)) calc(14px + var(--safe-bottom)) calc(14px + var(--safe-left));
-  transform: translateY(102%); transition: transform 0.26s var(--ease);
+  transform: translateY(102%); transition: transform 0.28s var(--ease);
+  will-change: transform; transform-origin: bottom center;
   max-height: 78dvh; display: flex; flex-direction: column;
 }
 .sheet-menu-root.show .sheet-menu-scrim,
@@ -1218,11 +1219,13 @@ body.is-playing .sheet-art::before { animation: artBreathe 3.6s ease-in-out infi
 .sm-item {
   display: flex; align-items: center; gap: 13px; width: 100%;
   padding: 13px 8px; font-size: 15px; text-align: left; border-radius: 12px;
+  min-height: 52px;
   color: var(--text);
 }
 .sm-item:active { background: var(--hover-2); }
 .sm-ico { width: 22px; text-align: center; font-size: 16px; color: var(--accent); flex: none; }
-.sm-sub { margin-left: auto; font-size: 12px; color: var(--mute); }
+.sm-label { flex: none; white-space: nowrap; }
+.sm-sub { margin-left: auto; font-size: 12px; color: var(--mute); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
 .sm-cancel { justify-content: center; color: var(--dim); margin-top: 4px; background: var(--bg-2); font-weight: 650; }
 
 /* 队列 */
