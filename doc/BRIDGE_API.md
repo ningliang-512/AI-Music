@@ -1,4 +1,4 @@
-# Aoi 桥接契约（0.40.0）
+# Aoi 桥接契约（0.46.0）
 
 > 0.40 实现位置：本地曲库 LocalMediaBridge、更新 UpdateBridge、统计诊断 StatsBridge，SonicBridge 仅分发，桥面不变。
 
@@ -7,7 +7,7 @@
 同步返回值 + 异步事件回调（`__sonicNativeEvent`/`__sonicNativeCommand`/`__sonicUpdateEvent`）。
 错误以结构化 JSON 或异常消息返回 JS；凭证类方法只回状态不回明文（customTokenGet 仅供原生内部路径，UI 不回显）。
 
-## SonicNative（86 方法）
+## SonicNative（88 方法）
 
 | 方法 | 参数 | 返回 |
 |---|---|---|
@@ -20,6 +20,8 @@
 | setTheme | dark: Boolean | Unit |
 | setThemeMode | mode: String (light/dark/system) | Unit |
 | load | json: String | Unit |
+| queueCommand | json: String | String |
+| queueState | - | String |
 | play | - | Unit |
 | pause | - | Unit |
 | seekTo | positionMs: Long | Unit |
@@ -111,3 +113,30 @@
 - crypto / httpRequest：PluginHost 方法，沙箱 prelude 调用，勿删。
 - eqSetActiveProfile / speedState / volumeState / updateState / stop / platform：
   前端无调用点，但为公开桥面（状态查询/停止语义），保留不删，抽 MainActivity 时再评估。
+
+## 命令式队列协议（0.46.0）
+
+位置权威在 PlaybackService（NativeQueue），JS 只发增量命令、按回传状态渲染，
+不整份快照提交。`queueCommand(json)` 命令：`replace`（entries/index/repeat/
+shuffle/tier/force；只用于点播新列表 force=true 与启动无播放恢复，非 force
+且原生正在播且条目表不同时拒绝并回 `adopted=true`+原生 state，JS 对齐采纳）、
+`enqueue`（entry/next）、`remove`（entryId，回 wasCurrent）、`move`
+（entryId/toIndex）、`setCurrent`（entryId）、`replaceEntry`（entryId/entry，
+换源保留 entryId）、`setMode`（repeat/shuffle/tier）、`clear`、
+`next`/`prev`（auto）、`state`。条目载荷只含
+entryId/trackId/source/sourceId/mediaMid/title/artist/album/artwork/
+duration/access，不含播放 URL/headers/凭证。返回
+`{supported,accepted,adopted,wasCurrent,reason,state}`，state 含
+revision/index/repeat/shuffle/tier/hasItem/playing/mediaId/position/
+duration/lastError/lastDegradation，replace/state 时含 entries 全表。
+`queueState()` 返回同一 state（含 entries）。`getState()` 亦含 `queue`。
+
+原生事件经 `__sonicNativeCommand(object)` 回 JS：`nativeTransition`
+（phase loading/loaded/playing）、`nativeReplay`、`nativeRestart`、
+`nativeStopped`（reason end-of-queue/unsupported-only/resolve-failed）、
+`delegateUnsupported`（插件/LX/本地等源委托 JS 取链）、`delegateFailure`
+（code/message/exhaustedAltDowngrade，JS 跨源 fallback）。ENDED 与通知栏
+上一首/下一首由 Service 自行规划执行（四内置源 NativeResolver 取链）；
+Activity 不存在时不支持源跳过或停，原生无跨源 fallback（降级记
+lastDegradation）。旧字符串命令 next/prev/sleepStopped/sleepCancelled
+仅作队列未同步兜底。

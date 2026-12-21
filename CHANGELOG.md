@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.46.0 - 2026-12-21
+
+- [新增] 命令式队列协议：播放队列条目表与位置权威移到 PlaybackService，JS 只发增量命令（入队/移除/移动/设当前/换模式/下一首上一首）并按原生状态渲染，删除整份快照提交设计（replace 只用于点播新列表与启动无播放恢复）；启动时原生正在播则 JS 按原生条目/下标/进度对齐采纳，不再用恢复队列覆盖分叉
+- [新增] Service 自动切歌：播完自动下一首与通知栏/锁屏上一首下一首在 Activity/WebView 不存在时可用，原生逐首取链（QQ/网易云/波点/酷我四内置源），同步响度、请求头（当前+备选保留防驱逐）、睡眠上下文与完整性校验；随机/循环语义与 JS 一致，单曲循环/进度>3 秒上一首重启当前曲任何源可用
+- [说明] 原生切歌降级边界：插件/LX/本地/自定义等源原生不取链，JS 存活时委托 JS 取链与跨源 fallback，Activity 不存在时跳过不支持条目或停并记录降级原因；原生无跨源 fallback，取链失败同档备选地址与降档重试后跳过/停；Activity 不存在期间统计原生记录，历史列表重开对齐当前曲补记（中间曲目不逐首补历史）
+
 ## 0.45.0 - 2026-12-21
 
 - [优化] 原生取链 parity（内部准备，主路径不变）：新增 NativeResolver 复刻 JS 取链加工（headers 静态派生、preview/无地址错误语义、altUrls 备选与降档 cap 换算、mediamid 组装、220ms 节流、完整性判定）；sdk.js 抽纯函数 streamQueryParams/processStreamResponse/throwIfApiError，共享 fixture 双端对比测试（JS 18 组 + Kotlin NativeResolverTest）锁定四源 params/cap/url/altUrls/quality/headers/errorCode 一致；CHANGELOG 标题格式统一

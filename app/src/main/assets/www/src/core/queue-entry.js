@@ -64,3 +64,72 @@ export function persistedQueueWindow(queue, index, max = QUEUE_PERSIST_MAX) {
   const start = Math.max(0, Math.min(index - 50, list.length - max));
   return { queue: list.slice(start, start + max), index: index - start, start };
 }
+
+/* ---------------- 0.46 命令式队列协议（JS 侧纯函数） ----------------
+ * Service 持队列条目表与播放位置唯一权威，JS 只发增量命令并按回传
+ * 状态渲染。条目载荷只含取链/展示元数据：不含播放 URL、headers、凭证
+ * （临时地址逐首取链，headers 由音源静态派生）。 */
+
+export const NATIVE_SUPPORTED_SOURCES = ['qqmusic', 'netease', 'bodian', 'kuwo'];
+
+export function isNativeSupportedSource(source) {
+  return NATIVE_SUPPORTED_SOURCES.includes(source);
+}
+
+/** 队列条目 -> 原生命令载荷（剥离 audioUrl/headers/altTracks 等本地字段）。 */
+export function queueEntryPayload(track) {
+  if (!track) return null;
+  return {
+    entryId: track.queueEntryId || '',
+    trackId: track.id || '',
+    source: track.source || '',
+    sourceId: track.sourceId != null ? String(track.sourceId) : '',
+    mediaMid: track.mediaMid ?? null,
+    title: track.title || '',
+    artist: track.artist || '',
+    album: track.album || '',
+    artwork: track.artwork && /^https?:/.test(track.artwork) ? track.artwork : '',
+    duration: Number.isFinite(track.duration) ? track.duration : 0,
+    access: track.access ?? null,
+    // 本地 content/file 稳定地址原生直接 load；http 临时地址永不下发
+    audioUrl: /^(content|file):\/\//.test(track.audioUrl || '') ? track.audioUrl : null,
+  };
+}
+
+/** 原生条目表 -> JS 渲染用 track 列表（启动采纳原生队列时用）。 */
+export function tracksFromNativeEntries(entries) {
+  return (Array.isArray(entries) ? entries : [])
+    .filter((e) => e && e.entryId && e.source && e.sourceId != null)
+    .map((e) => ({
+      id: e.trackId || `${e.source}:${e.sourceId}`,
+      source: e.source,
+      sourceId: String(e.sourceId),
+      title: e.title || '未知曲目',
+      artist: e.artist || '未知艺人',
+      album: e.album || null,
+      duration: Number.isFinite(e.duration) && e.duration > 0 ? e.duration : null,
+      artwork: e.artwork || null,
+      audioUrl: /^(content|file):\/\//.test(e.audioUrl || '') ? e.audioUrl : null,
+      mediaMid: e.mediaMid ?? null,
+      access: e.access ?? null,
+      altTracks: null,
+      queueEntryId: e.entryId,
+    }));
+}
+
+/**
+ * 启动冲突判定：原生已有载入曲目且条目表非空时原生位置权威，
+ * JS 不得用恢复队列覆盖（replace 非 force 会被原生拒绝并回 adopted）；
+ * 条目顺序一致时只需对齐下标，不一致时整表采纳原生条目渲染。
+ */
+export function nativeQueueAdoption(jsQueue, nativeState) {
+  if (!nativeState?.supported || !nativeState.hasItem
+      || !Array.isArray(nativeState.entries) || !nativeState.entries.length) {
+    return { adopt: false, sameOrder: false };
+  }
+  const jsIds = (Array.isArray(jsQueue) ? jsQueue : []).map((t) => t?.queueEntryId || '');
+  const nativeIds = nativeState.entries.map((e) => e.entryId);
+  const sameOrder = jsIds.length === nativeIds.length
+    && jsIds.every((id, i) => id === nativeIds[i]);
+  return { adopt: true, sameOrder };
+}

@@ -4,9 +4,15 @@
  * { version, date, added?: [], improved?: [], fixed?: [] }，每条一句话人话要点。
  * APP_VERSION 须与 app/build.gradle.kts 的 versionName 同步。
  */
-export const APP_VERSION = '0.45.0';
+export const APP_VERSION = '0.46.0';
 
 export const CHANGELOG = [
+  {
+    version: '0.46.0',
+    date: '2026-12-21',
+    added: ['后台切歌：划掉界面后通知栏/锁屏上一首下一首与播完自动下一首照常可用（QQ/网易云/波点/酷我），队列位置以播放服务为准，重新打开自动对齐不串位'],
+    improved: ['插件/LX/本地曲目后台切歌会跳过或停止并说明原因；界面开着时仍由原逻辑取链与自动换源'],
+  },
   {
     version: '0.45.0',
     date: '2026-12-21',

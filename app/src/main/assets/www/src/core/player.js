@@ -16,6 +16,7 @@ import {
 } from './daily.js';
 import {
   newQueueEntryId, ensureQueueEntryIds, findQueueEntryIndex, persistedQueueWindow,
+  queueEntryPayload, tracksFromNativeEntries, nativeQueueAdoption,
 } from './queue-entry.js';
 
 /**
@@ -73,7 +74,9 @@ audio.muted = player.muted;
 
 /* ------------------------- 安卓原生桥（路线 A） -------------------------
  * 在安卓壳里 window.SonicNative 存在：播放交给原生 Media3/ExoPlayer
- * （后台、锁屏、通知栏、音频焦点），队列/切歌逻辑仍在本文件。
+ * （后台、锁屏、通知栏、音频焦点）。0.46 起队列条目表与播放位置权威
+ * 在 PlaybackService，JS 发增量命令并按原生事件对齐渲染；插件/LX/本地
+ * 取链与跨源 fallback 仍在本文件（原生委托回来时执行）。
  * 无桥（Web/PWA/Electron）时完全走上面的 HTMLAudio，逻辑不变。
  */
 const nativeBridge =
@@ -82,6 +85,41 @@ const nativeBridge =
     : null;
 
 let nativeSeq = 0; // 已下发给原生层的最大 load 序号（0.15 过期事件丢弃）
+
+/* 0.46 命令式队列协议：JS 发增量命令（enqueue/remove/move/setCurrent/
+ * replaceEntry/setMode/next/prev），Service 持位置权威并回传状态；
+ * replace 只在用户点播新列表（force）与启动无播放恢复时用一次，
+ * 日常编辑不再整份快照提交。服务未就绪时 supported=false 走旧逻辑兜底，
+ * 首次 loadTrack 时自动补同步（见 loadTrack）。 */
+let nativeQueueActive = false;
+let nativeQueueRev = 0; // 单调 queueRev：结构变更回传/事件携带，JS 只进不退
+function sendQueueCommand(cmd) {
+  if (!nativeBridge?.queueCommand) return null;
+  try {
+    const r = JSON.parse(nativeBridge.queueCommand(JSON.stringify(cmd)));
+    if (r?.supported) nativeQueueActive = true;
+    if (Number.isFinite(r?.state?.revision)) {
+      nativeQueueRev = Math.max(nativeQueueRev, r.state.revision);
+    }
+    return r;
+  } catch { return null; }
+}
+function queueModePayload() {
+  return {
+    repeat: player.repeat, shuffle: player.shuffle,
+    tier: normalizeTier(state.settings.qualityTier),
+  };
+}
+export function syncNativeMode() {
+  sendQueueCommand({ type: 'setMode', ...queueModePayload() });
+}
+function syncReplaceQueue(force) {
+  return sendQueueCommand({
+    type: 'replace', force: Boolean(force),
+    entries: player.queue.map(queueEntryPayload),
+    index: player.index, ...queueModePayload(),
+  });
+}
 
 /* 0.20 T4 位置插值：原生 500ms tick 之间用 performance.now+倍速外推，
  * 事件到达校准锚点，倍速下歌词高亮不跳格（P1-6）。 */
@@ -174,7 +212,7 @@ export function setSpeed(rate) {
   return st;
 }
 
-async function nativeLoad(track, url, autoplay, seq, signal, startPosition = 0, auto = false) {
+async function nativeLoad(track, url, autoplay, seq, signal, startPosition = 0, auto = false, commitEntry = true) {
   let playUrl = url;
   if (url.startsWith('blob:')) {
     // Demo 合成曲与本地文件是 blob:，原生层无法访问，转 data: 传入。
@@ -208,6 +246,17 @@ async function nativeLoad(track, url, autoplay, seq, signal, startPosition = 0, 
     headers: track.headers || undefined,
     quality: track.qualityLabel || '',
     source: track.source || '',
+    // 0.46 原生队列对齐/错误重试所需：条目内容、altUrls、降档计数、档位
+    trackId: track.id || '',
+    sourceId: track.sourceId != null ? String(track.sourceId) : '',
+    mediaMid: track.mediaMid ?? null,
+    access: track.access ?? null,
+    artwork: track.artwork && /^https?:/.test(track.artwork) ? upgradeArtworkUrl(track.artwork) : '',
+    altUrls: Array.isArray(track.altUrls) ? track.altUrls : [],
+    altIndex: player.altIndex || 0,
+    qualityCap: player.qualityCap || 0,
+    tier: normalizeTier(state.settings.qualityTier),
+    commitEntry,
     // 0.28 响度均衡：缓存键与时长（换源键不同，不复用原增益）
     loudnessKey: track.source && track.sourceId != null ? `${track.source}:${track.sourceId}` : '',
     durationMs: Math.round((track.duration || 0) * 1000),
@@ -263,6 +312,8 @@ if (nativeBridge) {
         emitPlayer();
         break;
       case 'ended':
+        // 0.46 ENDED 由 Service 自动切歌（或委托事件回来），JS 不再抢切
+        if (nativeQueueActive) break;
         if (maybeValidateIntegrity(player.duration, true)) break;
         // 0.20 P0-1 双保险：睡眠停止命中时不自动切歌、不单曲重播
         if (sleepShouldStopAtEnd()) {
@@ -275,6 +326,8 @@ if (nativeBridge) {
         next({ auto: true }).catch(fail);
         break;
       case 'error': {
+        // 0.46 播放错误由 Service altUrls/降档/委托处理，JS 不双处理
+        if (nativeQueueActive) break;
         clearResolveCache(player.track);
         const altIndex = player.altIndex || 0;
         const alts = player.track.altUrls || [];
@@ -303,18 +356,140 @@ if (nativeBridge) {
         break;
     }
   };
-  // 通知栏/锁屏的上一首、下一首由原生层转发回来，队列逻辑仍在这里。
+  // 0.46 原生切歌事件/委托：位置权威在 Service，JS 按 entryId 对齐渲染；
+  // 不支持源与跨源 fallback 委托回 JS 执行（插件/LX/本地取链仍在这里）。
   window.__sonicNativeCommand = (command) => {
-    if (command === 'next') next().catch(fail);
-    else if (command === 'prev') prev().catch(fail);
-    else if (command === 'sleepStopped') {
+    if (command === 'next') { next().catch(fail); return; }
+    if (command === 'prev') { prev().catch(fail); return; }
+    if (command === 'sleepStopped') {
       player.status = 'paused';
       setPhase('paused');
       emitPlayer();
       emit('toast', { type: 'info', message: '睡眠定时：已停止播放' });
-    } else if (command === 'sleepCancelled') {
+      return;
+    }
+    if (command === 'sleepCancelled') {
       emitPlayer();
       emit('toast', { type: 'info', message: '睡眠定时已取消' });
+      return;
+    }
+    if (!command || typeof command !== 'object') return;
+    nativeQueueActive = true;
+    if (Number.isFinite(command.queueRev)) {
+      nativeQueueRev = Math.max(nativeQueueRev, command.queueRev);
+    }
+    const align = () => {
+      let idx = findQueueEntryIndex(player.queue, command.entryId, player.index);
+      if (idx < 0 && nativeBridge.queueState) {
+        // JS 队列与原生分叉（启动冲突等）：采纳原生条目表后重试对齐
+        try {
+          const st = JSON.parse(nativeBridge.queueState());
+          if (st?.entries?.length) {
+            player.queue = tracksFromNativeEntries(st.entries);
+            idx = findQueueEntryIndex(player.queue, command.entryId, st.index);
+          }
+        } catch { /* 忽略 */ }
+      }
+      if (idx < 0) return false;
+      player.index = idx;
+      player.track = player.queue[idx];
+      return true;
+    };
+    switch (command.type) {
+      case 'nativeTransition': {
+        if (!align()) return;
+        restoredNeedsLoad = false;
+        player.error = null;
+        if (command.phase === 'loading') {
+          // 原生已切歌：作废 JS 进行中的取链/换源，防旧 load 覆盖新曲
+          loadToken += 1;
+          fallbackChain += 1;
+          resolveAbort?.abort();
+          player.status = 'loading';
+          setPhase('resolving');
+          player.position = 0;
+          player.duration = player.track.duration || 0;
+          player.quality = '';
+          player.qualityCap = 0;
+          player.altIndex = 0;
+        } else if (command.phase === 'loaded') {
+          if (command.quality) player.quality = command.quality;
+          player.status = 'loading';
+          setPhase('buffering');
+        } else if (command.phase === 'playing') {
+          player.status = 'playing';
+          setPhase('playing');
+          recordPlaying(player.track);
+        }
+        emitPlayer();
+        break;
+      }
+      case 'nativeReplay': {
+        if (!align()) return;
+        // 单曲循环重播 = 新一次逻辑播放（与旧 JS next auto 语义一致）
+        playSession.reset();
+        recordedTrackId = null;
+        player.position = 0;
+        player.status = 'loading';
+        setPhase('buffering');
+        emitPlayer();
+        break;
+      }
+      case 'nativeRestart': {
+        align();
+        player.position = 0;
+        calibratePosition(0);
+        emit('player:time', { position: 0, duration: player.duration });
+        break;
+      }
+      case 'nativeStopped': {
+        align();
+        player.status = 'paused';
+        setPhase('paused');
+        if (command.reason === 'end-of-queue' || command.reason === 'unsupported-only') {
+          player.position = 0;
+        }
+        emitPlayer();
+        if (command.reason === 'unsupported-only') {
+          emit('toast', { type: 'info', message: '后续曲目不支持后台切歌，已停止播放' });
+        } else if (command.reason === 'resolve-failed') {
+          emit('toast', { type: 'error', message: command.message || '播放失败，已停止' });
+        }
+        break;
+      }
+      case 'delegateUnsupported': {
+        // 原生不支持该源（插件/LX/本地等）：JS 取链载入，位置已由原生移动
+        if (!align()) return;
+        loadTrack(player.track, { auto: Boolean(command.auto) }).catch(fail);
+        break;
+      }
+      case 'delegateFailure': {
+        align();
+        const track = player.track;
+        if (!track) return;
+        clearResolveCache(track);
+        const err = new AppError(command.code || 'PLAYBACK_FAILED',
+          command.message || '播放失败', { retriable: true });
+        if (!command.exhaustedAltDowngrade) {
+          // JS 载入曲目（插件等）alt/降档尚未试：沿用旧顺序先试
+          const altIndex = player.altIndex || 0;
+          const alts = track.altUrls || [];
+          if (altIndex < alts.length) {
+            loadTrack(track, { qualityCap: player.qualityCap || 0, altIndex: altIndex + 1 }).catch(fail);
+            break;
+          }
+          const cap = player.qualityCap || 0;
+          if (cap < maxDowngradeRetries(track.source, state.settings.qualityTier)) {
+            loadTrack(track, { qualityCap: cap + 1 }).catch(fail);
+            break;
+          }
+        }
+        // 跨源 fallback（原生无此能力）：找同名同歌手完整版
+        handleLoadFailure(track, err).catch(() => fail(err));
+        break;
+      }
+      default:
+        break;
     }
   };
 }
@@ -358,6 +533,9 @@ function maybeValidateIntegrity(actualDuration, ended) {
     message: `预期 ${Math.round(r.expectedDuration)}s，实际 ${Math.round(r.actualDuration)}s`,
   });
   if (!r.shouldFallback) return false;
+  // 0.46 原生完整性校验已接管（委托 delegateFailure 或原生跳过），
+  // JS 只记健康/诊断不双换源
+  if (nativeQueueActive) return true;
   const err = new AppError(r.code, r.status === 'TRUNCATED' ? '音频内容提前截断' : '检测到试听片段', { retriable: true });
   handleLoadFailure(track, err).catch(() => fail(err));
   return true;
@@ -599,7 +777,7 @@ function maybePrefetchNext() {
 
 async function tryLoad(track, {
   autoplay = true, qualityCap = 0, altIndex = 0, token, signal, startPosition = 0, auto = false,
-  phase = 'resolving',
+  phase = 'resolving', commitEntry = true,
 } = {}) {
   player.track = track;
   player.status = 'loading';
@@ -621,7 +799,7 @@ async function tryLoad(track, {
   setPhase('buffering', token); // 取链完成，音频加载中（真实 playing 事件才算播放中）
   emitPlayer();
   if (nativeBridge) {
-    await nativeLoad(track, url, autoplay, token, signal, startPosition, auto);
+    await nativeLoad(track, url, autoplay, token, signal, startPosition, auto, commitEntry);
     return token === loadToken;
   }
   audio.dataset.loadToken = String(token ?? '');
@@ -690,7 +868,7 @@ async function attemptFallback(origTrack, origErr, chain) {
     tried.add(cand.source);
     const token = ++loadToken;
     try {
-      const ok = await tryLoad({ ...cand, queueEntryId: entryId }, { token, signal: beginResolve(), phase: 'switching' });
+      const ok = await tryLoad({ ...cand, queueEntryId: entryId }, { token, signal: beginResolve(), phase: 'switching', commitEntry: false });
       if (!ok || chain !== fallbackChain) return true;
       // 切换成功：队列原位置替换为新源曲目，剩余备选留作下次换源
       const rest = candidates.filter((c) => c !== cand && !tried.has(c.source));
@@ -698,6 +876,9 @@ async function attemptFallback(origTrack, origErr, chain) {
       if (player.index >= 0 && player.index < player.queue.length) {
         player.queue[player.index] = persisted;
       }
+      sendQueueCommand({
+        type: 'replaceEntry', entryId, entry: queueEntryPayload(persisted),
+      });
       player.track = persisted;
       // 0.23 修双计数：换源沿用同一历史条目与同一统计事件，只更新来源。
       // 原曲已出声（recordedTrackId=原曲）才替换；未出声则等新源出声时
@@ -763,6 +944,15 @@ async function loadTrack(track, {
   }
   restoredNeedsLoad = false;
   if (!qualityCap && !altIndex) fallbackChain += 1; // 手动切歌作废进行中的换源
+  // 0.46 位置权威同步：原生当前条目对齐到本次载入条目；服务此前未就绪
+  // 导致队列未同步时补一次 replace 再对齐（不整份快照日常提交）
+  if (nativeBridge && track.queueEntryId) {
+    const r = sendQueueCommand({ type: 'setCurrent', entryId: track.queueEntryId });
+    if (r?.supported && !r.accepted && player.queue.length) {
+      syncReplaceQueue(true);
+      sendQueueCommand({ type: 'setCurrent', entryId: track.queueEntryId });
+    }
+  }
   try {
     await tryLoad(track, {
       autoplay, qualityCap, altIndex, token, signal: beginResolve(), startPosition, auto,
@@ -796,6 +986,10 @@ export async function playManualSource(cand) {
   if (player.index >= 0 && player.index < player.queue.length) {
     player.queue[player.index] = persisted;
   }
+  sendQueueCommand({
+    type: 'replaceEntry', entryId: persisted.queueEntryId,
+    entry: queueEntryPayload(persisted),
+  });
   emitPlayer();
   await loadTrack(persisted, { manual: true });
 }
@@ -826,6 +1020,7 @@ export async function playTracks(tracks, startIndex = 0) {
   clearSleepLatchManual(); // 手动选曲清睡眠锁存
   player.queue = tracks.map(queueTrack);
   player.index = Math.max(0, Math.min(startIndex, tracks.length - 1));
+  syncReplaceQueue(true); // 用户点播新列表：replace 命令（force）
   emitPlayer();
   await loadTrack(player.queue[player.index]);
 }
@@ -835,14 +1030,18 @@ export async function playTracks(tracks, startIndex = 0) {
 /** 下一首播放：插入到当前曲之后；无队列时直接播放 */
 export async function playNext(track) {
   if (!player.queue.length || !player.track) { await playTracks([track], 0); return; }
-  player.queue.splice(player.index + 1, 0, queueTrack(track));
+  const entry = queueTrack(track);
+  player.queue.splice(player.index + 1, 0, entry);
+  sendQueueCommand({ type: 'enqueue', next: true, entry: queueEntryPayload(entry) });
   emitPlayer();
 }
 
 /** 加入队列尾部；无队列时直接播放 */
 export async function enqueue(track) {
   if (!player.queue.length || !player.track) { await playTracks([track], 0); return; }
-  player.queue.push(queueTrack(track));
+  const entry = queueTrack(track);
+  player.queue.push(entry);
+  sendQueueCommand({ type: 'enqueue', next: false, entry: queueEntryPayload(entry) });
   emitPlayer();
 }
 
@@ -851,6 +1050,7 @@ export async function playQueueAt(i) {
   if (i < 0 || i >= player.queue.length) return;
   clearSleepLatchManual();
   player.index = i;
+  sendQueueCommand({ type: 'setCurrent', entryId: player.queue[i].queueEntryId });
   emitPlayer();
   await loadTrack(player.queue[i]);
 }
@@ -859,11 +1059,13 @@ export async function playQueueAt(i) {
 export function moveInQueue(from, to) {
   const n = player.queue.length;
   if (from === to || from < 0 || to < 0 || from >= n || to >= n) return;
+  const entryId = player.queue[from].queueEntryId;
   const [item] = player.queue.splice(from, 1);
   player.queue.splice(to, 0, item);
   if (player.index === from) player.index = to;
   else if (from < player.index && to >= player.index) player.index -= 1;
   else if (from > player.index && to <= player.index) player.index += 1;
+  sendQueueCommand({ type: 'move', entryId, toIndex: to });
   emitPlayer();
 }
 
@@ -871,7 +1073,9 @@ export function moveInQueue(from, to) {
 export async function removeFromQueue(i) {
   if (i < 0 || i >= player.queue.length) return;
   const wasCurrent = i === player.index;
+  const entryId = player.queue[i].queueEntryId;
   player.queue.splice(i, 1);
+  sendQueueCommand({ type: 'remove', entryId });
   if (!player.queue.length) {
     player.index = -1;
     player.track = null;
@@ -895,6 +1099,35 @@ export async function removeFromQueue(i) {
     return;
   }
   emitPlayer();
+}
+
+/**
+ * 0.46 备份导入后与 Service 权威对齐：导入队列补 entryId、写回落盘
+ * 形态并 replace(force) 同步原生条目表，刷新后启动采纳同序只对齐
+ * 下标，不被旧原生队列覆盖；当前载入曲目不中断（与旧导入刷新语义
+ * 一致，下一首按导入队列位置走）。回滚路径不调用本函数，原生队列
+ * 保持导入前状态，刷新后按原生权威对齐。
+ */
+export function applyImportedQueue(list, index = 0, position = 0) {
+  const queue = ensureQueueEntryIds(
+    (Array.isArray(list) ? list : [])
+      .filter((t) => t && t.source && t.sourceId != null)
+      .map(stripStoredAudioUrl),
+  );
+  player.queue = queue;
+  player.index = queue.length
+    ? Math.max(0, Math.min(Number(index) || 0, queue.length - 1)) : -1;
+  player.track = queue[player.index] || null;
+  player.position = Number(position) || 0;
+  player.duration = player.track?.duration || 0;
+  if (player.status !== 'playing' && player.status !== 'loading') {
+    player.status = queue.length ? 'paused' : 'idle';
+    setPhase(player.status);
+    restoredNeedsLoad = queue.length > 0;
+  }
+  syncReplaceQueue(true);
+  emitPlayer(); // persistQueue 落盘含 entryId 的导入队列
+  return queue;
 }
 
 export async function playTrack(track) {
@@ -943,6 +1176,21 @@ function pickShuffleIndex() {
 
 export async function next({ auto = false } = {}) {
   if (!player.queue.length) return;
+  // 0.46 切歌由 Service 执行（随机/循环/睡眠/不支持源委托都在原生规划）；
+  // 队列未同步时补 replace 后重试一次，服务未就绪才走下方旧逻辑兜底
+  if (nativeBridge) {
+    let r = sendQueueCommand({ type: 'next', auto });
+    if (r?.supported && !r.accepted && player.queue.length) {
+      syncReplaceQueue(true);
+      r = sendQueueCommand({ type: 'next', auto });
+    }
+    if (r?.accepted) {
+      player.status = 'loading';
+      setPhase('resolving');
+      emitPlayer();
+      return;
+    }
+  }
   if (!auto) clearSleepLatchManual();
   if (auto && sleepShouldStopAtEnd()) {
     // repeat one 本遍结束也停（播完当前曲语义），不 seek 重播
@@ -991,6 +1239,21 @@ export async function next({ auto = false } = {}) {
 export async function prev() {
   clearSleepLatchManual();
   if (!player.queue.length) return;
+  if (nativeBridge) {
+    let r = sendQueueCommand({ type: 'prev', auto: false });
+    if (r?.supported && !r.accepted && player.queue.length) {
+      syncReplaceQueue(true);
+      r = sendQueueCommand({ type: 'prev', auto: false });
+    }
+    if (r?.accepted) {
+      if (player.position <= 3) {
+        player.status = 'loading';
+        setPhase('resolving');
+        emitPlayer();
+      }
+      return;
+    }
+  }
   const currentPos = nativeBridge ? player.position : audio.currentTime;
   if (currentPos > 3) {
     if (nativeBridge) nativeBridge.seekTo(0);
@@ -1045,6 +1308,7 @@ export function toggleMute() {
 export function toggleShuffle() {
   player.shuffle = !player.shuffle;
   updateSettings({ shuffle: player.shuffle });
+  syncNativeMode();
   emitPlayer();
   emit('toast', { type: 'info', message: player.shuffle ? '已开启随机播放' : '已关闭随机播放' });
 }
@@ -1053,6 +1317,7 @@ export function cycleRepeat() {
   const order = ['off', 'all', 'one'];
   player.repeat = order[(order.indexOf(player.repeat) + 1) % order.length];
   updateSettings({ repeat: player.repeat });
+  syncNativeMode();
   emitPlayer();
   const labels = { off: '循环关闭', all: '列表循环', one: '单曲循环' };
   emit('toast', { type: 'info', message: labels[player.repeat] });
@@ -1185,18 +1450,90 @@ function alignNativeState(ev) {
   setPhase(ev.playing ? 'playing' : 'paused');
   player.error = null;
   restoredNeedsLoad = false;
+  if (ev.playing) recordPlaying(player.track);
   emitPlayer();
+}
+
+/**
+ * 0.46 启动冲突闭环：原生已有载入曲目时位置权威在原生，JS 采纳原生
+ * 条目表/下标/进度对齐渲染，绝不用恢复队列覆盖正在播的队列；
+ * 原生无载入曲目时才把 JS 恢复队列 replace（非 force）同步过去。
+ * 服务未就绪（controller 未连）时有限重试，用户已开始播放则放弃。
+ */
+let startupQueueIds = null; // 首次同步时（restoreQueue 之后）快照
+function adoptNativeQueueState(st) {
+  const adoption = nativeQueueAdoption(player.queue, st);
+  if (!adoption.adopt) return false;
+  if (!adoption.sameOrder) player.queue = tracksFromNativeEntries(st.entries);
+  const idx = findQueueEntryIndex(
+    player.queue, st.mediaId || st.currentEntryId, st.index,
+  );
+  if (idx >= 0) {
+    player.index = idx;
+    player.track = player.queue[idx];
+  }
+  if (Number.isFinite(st.position)) player.position = st.position;
+  if (Number.isFinite(st.duration) && st.duration > 0) player.duration = st.duration;
+  player.status = st.playing ? 'playing' : 'paused';
+  setPhase(st.playing ? 'playing' : 'paused');
+  player.error = null;
+  restoredNeedsLoad = false;
+  nativeQueueActive = true;
+  if (st.playing) recordPlaying(player.track);
+  emitPlayer();
+  return true;
+}
+function syncNativeQueueOnStartup(attempt = 0) {
+  if (!nativeBridge?.queueCommand) return;
+  if (startupQueueIds === null) {
+    startupQueueIds = player.queue.map((t) => t.queueEntryId).join(',');
+  }
+  if (player.status === 'playing' || player.status === 'loading') return;
+  if (attempt > 0
+      && player.queue.map((t) => t.queueEntryId).join(',') !== startupQueueIds) return;
+  let st = null;
+  try { st = JSON.parse(nativeBridge.queueState()); } catch { /* 重试 */ }
+  if (!st?.supported) {
+    if (attempt < 10) setTimeout(() => syncNativeQueueOnStartup(attempt + 1), 500);
+    return;
+  }
+  nativeQueueActive = true;
+  if (adoptNativeQueueState(st)) return;
+  if (!player.queue.length && st.entries?.length) {
+    // Service 有持久化队列而 JS 无恢复队列：采纳为恢复态（暂停待载入），
+    // 不用空队列覆盖原生；Service 空时才走下方 replace/restoredNeedsLoad
+    player.queue = tracksFromNativeEntries(st.entries);
+    player.index = Math.max(0, Math.min(st.index || 0, player.queue.length - 1));
+    player.track = player.queue[player.index];
+    player.status = 'paused';
+    setPhase('paused');
+    player.duration = player.track?.duration || 0;
+    restoredNeedsLoad = true;
+    emitPlayer();
+    return;
+  }
+  const r = syncReplaceQueue(false);
+  if (r?.adopted && r.state) {
+    adoptNativeQueueState(r.state);
+  } else if (r?.state && player.queue.length
+      && Number.isFinite(r.state.index) && r.state.index >= 0) {
+    // 条目一致时原生下标权威（恢复窗口 index 可能与原生持久化不同）
+    player.index = Math.min(r.state.index, player.queue.length - 1);
+    player.track = player.queue[player.index];
+    emitPlayer();
+  }
 }
 
 restoreQueue();
 if (nativeBridge?.getState) {
   try {
     const st = JSON.parse(nativeBridge.getState());
-    alignNativeState(st);
+    if (!adoptNativeQueueState(st.queue)) alignNativeState(st);
     if (Number.isFinite(st.speed)) player.speed = st.speed;
     player.speedSupported = Boolean(st.speedSupported);
   } catch { /* 忽略 */ }
 }
+syncNativeQueueOnStartup();
 // 0.20：恢复上次倍速（探测不可用时 setSpeed 如实提示并保持实际值）
 if (nativeBridge && player.speed !== 1) {
   setTimeout(() => setSpeed(player.speed), 800);

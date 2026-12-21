@@ -47,7 +47,10 @@ import org.json.JSONObject
  *   setVolume(0..1) / stop() / getState()
  * 原生 -> JS 事件：window.__sonicNativeEvent(json)
  *   {type: playing|paused|buffering|ended|error|time, position, duration, message}
- * 通知栏切歌命令：window.__sonicNativeCommand('prev'|'next')
+ * 通知栏切歌由 PlaybackService 自行执行（0.46）；原生切歌事件/委托经
+ * window.__sonicNativeCommand(jsonObject) 回 JS，旧字符串命令仅作兜底。
+ * 队列命令：queueCommand(json)/queueState()（命令式队列协议，见
+ * PlaybackService.applyQueueCommand）。
  */
 class MainActivity : Activity() {
 
@@ -95,6 +98,7 @@ class MainActivity : Activity() {
     @Volatile private var cachedSpeed = 1f
     @Volatile private var cachedSpeedSupported: Boolean? = null
     private var audioDeviceCallback: AudioDeviceCallback? = null
+    private var nativeCommandListener: ((String) -> Unit)? = null
     // 0.31 启动体验：原生 overlay + 首屏就绪信号
     private var splashOverlay: android.view.View? = null
     private var splashShownAtMs = 0L
@@ -467,14 +471,20 @@ class MainActivity : Activity() {
         }
 
         connectController()
-        PlaybackService.commandListener = { command ->
+        val listener: (String) -> Unit = { command ->
             runOnUiThread {
+                if (activityDestroyed) return@runOnUiThread
+                // JSON 对象命令直接作对象字面量传入；旧字符串命令加引号
+                val arg = if (command.startsWith("{")) command
+                    else "'${command.replace("'", "")}'"
                 webView.evaluateJavascript(
-                    "window.__sonicNativeCommand && window.__sonicNativeCommand('$command')",
+                    "window.__sonicNativeCommand && window.__sonicNativeCommand($arg)",
                     null
                 )
             }
         }
+        nativeCommandListener = listener
+        PlaybackService.commandListener = listener
         handler.post(timeTicker)
     }
 
@@ -556,6 +566,13 @@ class MainActivity : Activity() {
             mediaItem: MediaItem?, reason: Int
         ) {
             cachedFormatJson = ""
+            // 0.46 原生自动切歌后 getState/sync 对齐到新条目
+            if (mediaItem != null) {
+                cachedHasItem = true
+                cachedMediaId = mediaItem.mediaId
+                cachedPositionMs = 0L
+                cachedDurationMs = 0L
+            }
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -769,9 +786,11 @@ class MainActivity : Activity() {
                 ?.unregisterAudioDeviceCallback(it)
         }
         audioDeviceCallback = null
-        if (PlaybackService.commandListener != null) {
+        // 只清自己注册的监听，避免旧 Activity 销毁清掉新 Activity 的委托通道
+        if (PlaybackService.commandListener === nativeCommandListener) {
             PlaybackService.commandListener = null
         }
+        nativeCommandListener = null
         controller?.removeListener(playerListener)
         controller?.release()
         controller = null
@@ -923,7 +942,15 @@ class MainActivity : Activity() {
                 if (headersObj != null) {
                     val map = mutableMapOf<String, String>()
                     for (k in headersObj.keys()) map[k] = headersObj.optString(k)
-                    if (map.isNotEmpty()) PlaybackService.putStreamHeaders(url, map)
+                    if (map.isNotEmpty()) {
+                        // 0.46 headers 当前+altUrls 保留，防备选 host 被驱逐后 403
+                        val altArr = obj.optJSONArray("altUrls")
+                        val keep = if (altArr == null) emptySet() else
+                            (0 until altArr.length()).mapNotNull {
+                                altArr.optString(it).ifBlank { null }
+                            }.toSet()
+                        PlaybackService.putStreamHeaders(url, map, keep)
+                    }
                 }
                 // 定位用日志：只记音源/档位/host/扩展名，不记完整 URL 与查询串
                 val uri = Uri.parse(url)
@@ -947,6 +974,8 @@ class MainActivity : Activity() {
                     obj.optString("loudnessKey"), obj.optLong("durationMs", 0L), startMs
                 )
                 if (startMs > 0) c.setMediaItem(item, startMs) else c.setMediaItem(item)
+                // 0.46 原生队列位置对齐到 JS 载入条目（取消进行中的原生切歌）
+                PlaybackService.activeService?.noteExternalLoad(obj)
                 c.prepare()
                 // 0.20 T3：load 只传用户基值给单写入点，绝不直写 controller.volume
                 if (obj.has("volume")) {
@@ -970,6 +999,22 @@ class MainActivity : Activity() {
                 c.playWhenReady = obj.optBoolean("autoplay", true) && !blocked
             }
         }
+
+        /**
+         * 0.46 命令式队列协议：JS 发增量命令，Service 持位置权威。
+         * 返回 {supported,accepted,adopted,wasCurrent,reason,state}；
+         * 服务未就绪时 supported=false，JS 稍后重试/走旧逻辑兜底。
+         */
+        @JavascriptInterface
+        fun queueCommand(json: String): String =
+            PlaybackService.activeService?.applyQueueCommand(json)?.toString()
+                ?: JSONObject().put("supported", false).put("accepted", false)
+                    .put("reason", "service-not-ready").toString()
+
+        @JavascriptInterface
+        fun queueState(): String =
+            PlaybackService.activeService?.queueStateJson(true)?.toString()
+                ?: JSONObject().put("supported", false).toString()
 
         @JavascriptInterface
         fun play() {
@@ -1608,6 +1653,12 @@ class MainActivity : Activity() {
                     "sleep",
                     PlaybackService.activeService?.sleepStateJson()
                         ?: JSONObject().put("supported", false).put("mode", "off")
+                )
+                // 0.46 启动对齐：原生队列状态（含条目表）供 JS 采纳/对齐
+                .put(
+                    "queue",
+                    PlaybackService.activeService?.queueStateJson(true)
+                        ?: JSONObject().put("supported", false)
                 )
                 .toString()
         }

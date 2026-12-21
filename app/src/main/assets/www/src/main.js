@@ -8,7 +8,7 @@ import { searchAll, featuredAll, localSource, getSource } from './sources/index.
 import { restore, resumePending, mountDirectory, mountFiles, scanLocalMedia, requestLocalMediaPermission, localMediaPermission } from './sources/local.js';
 import * as storage from './core/storage.js';
 import {
-  playTracks, player,
+  playTracks, player, syncNativeMode, applyImportedQueue,
 } from './core/player.js';
 import {
   toggleFavorite, createPlaylist, renamePlaylist, deletePlaylist,
@@ -499,6 +499,7 @@ async function handleAction(act, el) {
     case 'set-quality-tier':
       // 下一首生效：当前曲不中断重取链，避免播放中途卡顿/进度跳变
       updateSettings({ qualityTier: el.dataset.tier });
+      syncNativeMode(); // 0.46 原生自动切歌按新档位取链
       toast('音质档位已保存，下一首生效', 'success');
       render();
       return;
@@ -1090,6 +1091,10 @@ async function handleBackupImportText(text) {
         + (r.rejected?.length ? `、拒绝 ${r.rejected.length}` : '');
     }
     storage.remove('backupJournal');
+    // 0.46 导入队列同步 Service 权威（日志已清，崩溃不再回滚此步）
+    try {
+      applyImportedQueue(merged.queue.list, merged.queue.index, merged.queue.position || 0);
+    } catch { /* 同步失败刷新后启动对齐兜底 */ }
     toast(`备份已${mode === 'merge' ? '合并' : '覆盖'}导入${pluginMsg}，正在刷新…`, 'success');
     setTimeout(() => location.reload(), 600);
   } catch (err) {

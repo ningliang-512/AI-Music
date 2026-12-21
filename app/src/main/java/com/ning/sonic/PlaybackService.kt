@@ -10,6 +10,11 @@ import android.util.Log
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -27,18 +32,20 @@ import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
  * Sonic 原生播放服务（第一阶段）。
  *
- * 设计取舍：队列与切歌逻辑仍在 Web UI 的 JS 层（player.js），原生层只负责
- * 「当前一首」的可靠播放——后台/锁屏/通知栏/蓝牙耳机、音频焦点、耳机拔出暂停。
- * 原因：QQ 等音源的播放地址是点播时实时签发的临时地址（几分钟失效），
- * 把整个队列的 URL 提前交给原生层必然过期；逐首 resolve 后再 load 才正确。
- *
- * 通知栏的上一首/下一首通过自定义 SessionCommand 回调到 Activity，
- * 再转发给 JS 的 next()/prev()。播放/暂停/进度拖动由 MediaSession 原生处理。
+ * 0.46 命令式队列协议：Service 持有队列条目表与播放位置唯一权威
+ * （NativeQueue），JS 只发增量命令（入队/移除/移动/设当前/换模式）并按
+ * 回传状态渲染，不再整份快照提交。ENDED 与通知栏/锁屏上一首下一首在
+ * Activity/WebView 不存在时由 Service 自行规划并经 NativeResolver 逐首
+ * 取链（四内置源）；播放地址仍是点播时实时签发，不提前囤 URL。
+ * 插件/LX/本地等原生不支持源：JS 存活时委托 JS 取链/跨源 fallback，
+ * JS 不存在时跳过或停（lastDegradation 如实记录），不崩溃不误报。
+ * 播放/暂停/进度拖动由 MediaSession 原生处理。
  */
 @UnstableApi
 class PlaybackService : MediaSessionService() {
@@ -73,6 +80,41 @@ class PlaybackService : MediaSessionService() {
     private var statsSegmentStartMs = 0L // elapsedRealtime，0=不在播放段内
     @Volatile private var statsPlaying = false // 桥线程读此标志，不直访 player（线程检查）
     private val statsLock = Any()
+
+    /* ---- 0.46 命令式队列 + Service 自动切歌 ---- */
+    private val nativeQueue = NativeQueue()
+    private val queueLock = Any()
+    private val resolveExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "sonic-native-resolve").apply { isDaemon = true }
+    }
+    @Volatile private var advanceToken = 0L
+    @Volatile private var cachedHasItem = false
+    @Volatile private var cachedPlaying = false
+    @Volatile private var cachedMediaId = ""
+    @Volatile private var cachedPositionMs = 0L
+    @Volatile private var cachedDurationMs = 0L
+    @Volatile private var lastQueueError = ""
+    @Volatile private var lastDegradation = ""
+    @Volatile private var pendingStatsEntry: QueueEntry? = null
+    private var consecutiveNativeFailures = 0
+
+    private data class CurrentLoad(
+        val entryId: String, val source: String, val sourceId: String,
+        val altUrls: List<String>, val altIndex: Int, val retryCap: Int,
+        val qualityLabel: String, val headers: Map<String, String>,
+        val expectedDurationSec: Double, val access: String?, val loadId: Long,
+    )
+    @Volatile private var currentLoad: CurrentLoad? = null
+    private var loadCounter = 0L
+    private var integrityPlayCheckedLoadId = -1L
+    private var integrityEndedCheckedLoadId = -1L
+    private var errorHandledLoadId = -1L
+
+    private data class AdvanceChain(
+        val plan: AdvancePlan, val pos: Int, val auto: Boolean,
+        val direction: String, val token: Long,
+    )
+    @Volatile private var activeChain: AdvanceChain? = null
 
     private val sleepTick = object : Runnable {
         override fun run() {
@@ -206,19 +248,46 @@ class PlaybackService : MediaSessionService() {
 
         playerRef = player
         statsStore = PlayStatsStore(this)
+        restoreNativeQueue()
         restoreDailyState(player)
         player.addListener(object : androidx.media3.common.Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == androidx.media3.common.Player.STATE_ENDED) {
-                    // P0-1：播完当前曲/队列在原生侧先锁存，JS 自动切歌随后被双保险拦下
+                if (playbackState == Player.STATE_ENDED) {
+                    cachedPlaying = false
+                    // 睡眠优先于单曲循环与完整性换源（Service 状态机权威）
                     if (stopsAtTrackEnd() || (sleepMode == "timer" &&
                             sleepDeadlineMs in 1..System.currentTimeMillis())
                     ) {
                         triggerSleepStop("ended")
+                        return
                     }
+                    // 0.46 完整性原生路径：试听/截断确认绝不以 ended 触发
+                    // 自动下一首，先走失败路径（委托 JS 换源保留 entryId，
+                    // 或无 JS 时跳过），不按正常播完误报。
+                    if (checkIntegrity(ended = true)) return
+                    // 0.46 Service 自动切歌：Activity/WebView 不存在也可用
+                    requestAdvance("next", auto = true)
                 }
             }
+            override fun onPlayerError(error: PlaybackException) {
+                handleNativePlayerError(error)
+            }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                cachedPlaying = isPlaying
+                if (isPlaying) {
+                    consecutiveNativeFailures = 0
+                    pendingStatsEntry?.let { entry ->
+                        pendingStatsEntry = null
+                        // JS 存活时由 JS recordPlaying 记历史+统计；不存在时
+                        // 原生记统计事件（历史列表重开对齐当前曲时补记）。
+                        if (commandListener == null) beginNativeStats(entry)
+                        notifyJs(JSONObject()
+                            .put("type", "nativeTransition").put("phase", "playing")
+                            .put("entryId", entry.entryId)
+                            .put("index", synchronized(queueLock) { nativeQueue.currentIndex })
+                            .put("queueRev", synchronized(queueLock) { nativeQueue.revision }))
+                    }
+                }
                 // 0.23 统计：播放段开始/结束（单调时钟，倍速不放大时长）
                 statsPlaying = isPlaying
                 if (isPlaying) startStatsSegment() else flushStatsSegment("pause")
@@ -243,7 +312,9 @@ class PlaybackService : MediaSessionService() {
             android.content.Intent(this, MainActivity::class.java)
                 .addFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP),
             android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE)
-        mediaSession = MediaSession.Builder(this, player)
+        // 0.46 标准 skip 命令（锁屏/蓝牙/耳机）拦截到原生队列规划：
+        // 单曲 timeline 本无下一首，ForwardingPlayer 宣告命令可用并转发
+        mediaSession = MediaSession.Builder(this, QueueForwardingPlayer(player))
             .setSessionActivity(sessionIntent)
             .setCallback(SessionCallback())
             .setCustomLayout(customLayout())
@@ -255,7 +326,9 @@ class PlaybackService : MediaSessionService() {
 
     override fun onTaskRemoved(rootIntent: android.content.Intent?) {
         val player = mediaSession?.player
-        if (player == null || player.mediaItemCount == 0 || !player.playWhenReady) {
+        if (activeChain == null &&
+            (player == null || player.mediaItemCount == 0 || !player.playWhenReady)
+        ) {
             stopSelf()
         }
         // 正在播放时保留前台服务：划掉最近任务不中断音乐，通知栏可暂停/关闭。
@@ -282,6 +355,9 @@ class PlaybackService : MediaSessionService() {
         handler.removeCallbacks(eqRouteCheck)
         flushStatsSegment("destroy")
         handler.removeCallbacks(sleepTick)
+        advanceToken++
+        activeChain = null
+        resolveExecutor.shutdownNow()
         if (activeService === this) activeService = null
         playerRef = null
         streamHeaders.clear()
@@ -298,6 +374,25 @@ class PlaybackService : MediaSessionService() {
         super.onDestroy()
     }
 
+    /** 标准上一首/下一首命令转发到命令式队列（通知栏自定义按钮同路径）。 */
+    private inner class QueueForwardingPlayer(player: Player) : ForwardingPlayer(player) {
+        override fun getAvailableCommands(): Player.Commands =
+            Player.Commands.Builder()
+                .addAll(super.getAvailableCommands())
+                .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                .add(Player.COMMAND_SEEK_TO_NEXT)
+                .add(Player.COMMAND_SEEK_TO_PREVIOUS)
+                .build()
+
+        override fun seekToNextMediaItem() = requestAdvance("next", auto = false)
+        override fun seekToNextWindow() = requestAdvance("next", auto = false)
+        override fun seekToNext() = requestAdvance("next", auto = false)
+        override fun seekToPreviousMediaItem() = requestAdvance("prev", auto = false)
+        override fun seekToPreviousWindow() = requestAdvance("prev", auto = false)
+        override fun seekToPrevious() = requestAdvance("prev", auto = false)
+    }
+
     private inner class SessionCallback : MediaSession.Callback {
 
         override fun onConnect(
@@ -310,8 +405,16 @@ class PlaybackService : MediaSessionService() {
                 .add(SessionCommand(ACTION_NEXT, Bundle.EMPTY))
                 .add(SessionCommand(ACTION_SLEEP_CANCEL, Bundle.EMPTY))
                 .build()
+            val playerCommands = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS
+                .buildUpon()
+                .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                .add(Player.COMMAND_SEEK_TO_NEXT)
+                .add(Player.COMMAND_SEEK_TO_PREVIOUS)
+                .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(sessionCommands)
+                .setAvailablePlayerCommands(playerCommands)
                 .build()
         }
 
@@ -322,8 +425,9 @@ class PlaybackService : MediaSessionService() {
             args: Bundle
         ): ListenableFuture<SessionResult> {
             when (customCommand.customAction) {
-                ACTION_PREV -> commandListener?.invoke("prev")
-                ACTION_NEXT -> commandListener?.invoke("next")
+                // 0.46 通知栏/锁屏切歌由 Service 自行执行，不依赖 Activity
+                ACTION_PREV -> requestAdvance("prev", auto = false)
+                ACTION_NEXT -> requestAdvance("next", auto = false)
                 ACTION_SLEEP_CANCEL -> {
                     cancelSleep()
                     commandListener?.invoke("sleepCancelled")
@@ -399,6 +503,17 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun tickSleep() {
+        // 0.46 播放状态缓存（桥线程读队列状态时不直访 player）+ 完整性检查
+        playerRef?.let { p ->
+            cachedHasItem = p.mediaItemCount > 0
+            cachedPlaying = p.isPlaying
+            cachedMediaId = p.currentMediaItem?.mediaId ?: cachedMediaId
+            cachedPositionMs = p.currentPosition
+            if (p.duration > 0) cachedDurationMs = p.duration
+            if (p.playbackState == Player.STATE_READY && p.duration > 0) {
+                checkIntegrity(ended = false)
+            }
+        }
         // 0.23 统计：播放中每约 5s 落盘一段，进程被杀最多丢 5s、统计页近实时
         if (statsSegmentStartMs > 0 &&
             PlayStatsStore.monoNow() - statsSegmentStartMs >= 5000L
@@ -461,6 +576,8 @@ class PlaybackService : MediaSessionService() {
 
     fun setSleep(mode: String, minutes: Int, repeat: String, isLast: Boolean, shuffle: Boolean): JSONObject {
         ctxRepeat = repeat; ctxIsLast = isLast; ctxShuffle = shuffle
+        synchronized(queueLock) { nativeQueue.setMode(repeat = repeat, shuffle = shuffle) }
+        persistNativeQueue()
         when (mode) {
             "timer" -> {
                 sleepMode = "timer"
@@ -485,6 +602,20 @@ class PlaybackService : MediaSessionService() {
 
     fun updateSleepContext(repeat: String, isLast: Boolean, shuffle: Boolean) {
         ctxRepeat = repeat; ctxIsLast = isLast; ctxShuffle = shuffle
+        synchronized(queueLock) {
+            if (nativeQueue.repeat != repeat || nativeQueue.shuffle != shuffle) {
+                nativeQueue.setMode(repeat = repeat, shuffle = shuffle)
+            }
+        }
+    }
+
+    /** 睡眠上下文（isLast/repeat/shuffle）以原生队列为准同步。 */
+    private fun syncSleepContextFromQueue() {
+        synchronized(queueLock) {
+            ctxRepeat = nativeQueue.repeat
+            ctxIsLast = nativeQueue.isLastInOrder()
+            ctxShuffle = nativeQueue.shuffle
+        }
     }
 
     fun extendSleep(minutes: Int): JSONObject {
@@ -629,12 +760,755 @@ class PlaybackService : MediaSessionService() {
         if (statsPlaying) startStatsSegment()
     }
 
+    /* ---------------- 0.46 命令式队列协议 ---------------- */
+
+    private fun delegateAvailable(): Boolean = commandListener != null
+
+    private fun notifyJs(obj: JSONObject) {
+        try { commandListener?.invoke(obj.toString()) } catch (e: Exception) {
+            Log.w(TAG, "notifyJs failed: ${e.message}")
+        }
+    }
+
+    private fun entryFromJson(obj: JSONObject): QueueEntry {
+        val source = obj.optString("source")
+        val sourceId = obj.optString("sourceId")
+        return QueueEntry(
+            entryId = obj.optString("entryId").ifBlank { obj.optString("queueEntryId") },
+            trackId = obj.optString("trackId").ifBlank { obj.optString("id") }
+                .ifBlank { "$source:$sourceId" },
+            source = source,
+            sourceId = sourceId,
+            mediaMid = obj.optString("mediaMid").ifBlank { null },
+            title = obj.optString("title"),
+            artist = obj.optString("artist"),
+            album = obj.optString("album"),
+            artwork = obj.optString("artwork"),
+            durationSec = obj.optDouble("duration", 0.0),
+            access = obj.optString("access").ifBlank { null },
+            // 只收本地稳定地址，http 临时播放地址不入原生队列
+            audioUrl = obj.optString("audioUrl").takeIf {
+                it.startsWith("content://") || it.startsWith("file://")
+            },
+        )
+    }
+
+    private fun entryToJson(e: QueueEntry): JSONObject = JSONObject()
+        .put("entryId", e.entryId).put("trackId", e.trackId)
+        .put("source", e.source).put("sourceId", e.sourceId)
+        .put("mediaMid", e.mediaMid ?: JSONObject.NULL)
+        .put("title", e.title).put("artist", e.artist).put("album", e.album)
+        .put("artwork", e.artwork).put("duration", e.durationSec)
+        .put("access", e.access ?: JSONObject.NULL)
+        .put("audioUrl", e.directUrl ?: JSONObject.NULL)
+        .put("supported", e.nativeSupported)
+
+    /** 原生队列状态（位置权威）：JS 按此渲染/对齐，不反向整份提交。 */
+    fun queueStateJson(includeEntries: Boolean = true): JSONObject {
+        val out = JSONObject()
+            .put("supported", true)
+            .put("hasItem", cachedHasItem)
+            .put("playing", cachedPlaying)
+            .put("mediaId", cachedMediaId)
+            .put("position", cachedPositionMs / 1000.0)
+            .put("duration", cachedDurationMs / 1000.0)
+            .put("lastError", lastQueueError)
+            .put("lastDegradation", lastDegradation)
+        synchronized(queueLock) {
+            out.put("revision", nativeQueue.revision)
+                .put("index", nativeQueue.currentIndex)
+                .put("repeat", nativeQueue.repeat)
+                .put("shuffle", nativeQueue.shuffle)
+                .put("tier", nativeQueue.tier)
+                .put("queueLength", nativeQueue.entries.size)
+                .put("currentEntryId", nativeQueue.current()?.entryId ?: "")
+            if (includeEntries) {
+                val arr = JSONArray()
+                nativeQueue.entries.forEach { arr.put(entryToJson(it)) }
+                out.put("entries", arr)
+            }
+        }
+        return out
+    }
+
+    private fun persistNativeQueue() {
+        try {
+            val json = synchronized(queueLock) {
+                val arr = JSONArray()
+                nativeQueue.entries.forEach { arr.put(entryToJson(it)) }
+                JSONObject()
+                    .put("entries", arr)
+                    .put("index", nativeQueue.currentIndex)
+                    .put("repeat", nativeQueue.repeat)
+                    .put("shuffle", nativeQueue.shuffle)
+                    .put("tier", nativeQueue.tier)
+                    .toString()
+            }
+            getSharedPreferences("sonic_queue", MODE_PRIVATE)
+                .edit().putString("queue", json).apply()
+        } catch (e: Exception) {
+            Log.w(TAG, "persistNativeQueue failed: ${e.message}")
+        }
+    }
+
+    private fun restoreNativeQueue() {
+        try {
+            val text = getSharedPreferences("sonic_queue", MODE_PRIVATE)
+                .getString("queue", null) ?: return
+            val obj = JSONObject(text)
+            val arr = obj.optJSONArray("entries") ?: return
+            val entries = (0 until arr.length()).mapNotNull { i ->
+                arr.optJSONObject(i)?.let { entryFromJson(it) }
+            }
+            synchronized(queueLock) {
+                nativeQueue.replace(
+                    entries, obj.optInt("index", 0),
+                    obj.optString("repeat", "off"), obj.optBoolean("shuffle", false),
+                    obj.optString("tier", "lossless"),
+                )
+            }
+            syncSleepContextFromQueue()
+            Log.i(TAG, "native queue restored size=${entries.size} index=${obj.optInt("index", 0)}")
+        } catch (e: Exception) {
+            Log.w(TAG, "restoreNativeQueue failed: ${e.message}")
+        }
+    }
+
+    /**
+     * JS 命令入口（桥线程调用，队列操作加锁、播放操作切主线程）。
+     * replace 只用于用户点播新列表（force）与启动无播放时恢复（非 force）；
+     * 非 force 且原生正在播且条目表不同 -> 拒绝并回 adopted 状态，
+     * JS 按原生位置对齐，启动冲突不分叉。
+     */
+    fun applyQueueCommand(jsonText: String): JSONObject {
+        val obj = try { JSONObject(jsonText) } catch (e: Exception) {
+            return JSONObject().put("supported", true).put("accepted", false)
+                .put("reason", "bad-json")
+        }
+        val type = obj.optString("type")
+        var accepted = false
+        var adopted = false
+        var wasCurrent = false
+        var reason = ""
+        when (type) {
+            "replace" -> {
+                val arr = obj.optJSONArray("entries") ?: JSONArray()
+                var entries = (0 until arr.length()).mapNotNull { i ->
+                    arr.optJSONObject(i)?.let { entryFromJson(it) }
+                }
+                var index = obj.optInt("index", 0)
+                if (entries.size > MAX_NATIVE_QUEUE) {
+                    val start = maxOf(0, minOf(index - 500, entries.size - MAX_NATIVE_QUEUE))
+                    entries = entries.subList(start, start + MAX_NATIVE_QUEUE)
+                    index -= start
+                }
+                val force = obj.optBoolean("force", false)
+                synchronized(queueLock) {
+                    val incomingIds = entries.map { it.entryId }
+                    val existingIds = nativeQueue.entries.map { it.entryId }
+                    if (!force && cachedHasItem && nativeQueue.current() != null &&
+                        incomingIds != existingIds
+                    ) {
+                        adopted = true
+                        reason = "native-playing"
+                    } else {
+                        nativeQueue.replace(
+                            entries, index,
+                            obj.optString("repeat", nativeQueue.repeat),
+                            if (obj.has("shuffle")) obj.optBoolean("shuffle") else nativeQueue.shuffle,
+                            obj.optString("tier", nativeQueue.tier),
+                        )
+                        accepted = true
+                    }
+                }
+                if (accepted) {
+                    if (force) { advanceToken++; activeChain = null }
+                    persistNativeQueue(); syncSleepContextFromQueue()
+                }
+            }
+            "enqueue" -> {
+                val entry = obj.optJSONObject("entry")?.let { entryFromJson(it) }
+                if (entry != null) {
+                    synchronized(queueLock) {
+                        accepted = nativeQueue.enqueue(entry, obj.optBoolean("next", false))
+                    }
+                }
+                if (accepted) { persistNativeQueue(); syncSleepContextFromQueue() }
+            }
+            "remove" -> {
+                val result = synchronized(queueLock) { nativeQueue.remove(obj.optString("entryId")) }
+                accepted = result != null
+                wasCurrent = result?.wasCurrent == true
+                if (accepted) {
+                    persistNativeQueue(); syncSleepContextFromQueue()
+                    if (synchronized(queueLock) { nativeQueue.entries.isEmpty() }) {
+                        handler.post {
+                            advanceToken++; activeChain = null
+                            playerRef?.stop(); playerRef?.clearMediaItems()
+                            cachedHasItem = false; cachedMediaId = ""
+                        }
+                    }
+                }
+            }
+            "move" -> {
+                synchronized(queueLock) {
+                    accepted = nativeQueue.move(obj.optString("entryId"), obj.optInt("toIndex", 0))
+                }
+                if (accepted) { persistNativeQueue(); syncSleepContextFromQueue() }
+            }
+            "setCurrent" -> {
+                synchronized(queueLock) { accepted = nativeQueue.setCurrent(obj.optString("entryId")) }
+                if (accepted) { persistNativeQueue(); syncSleepContextFromQueue() }
+            }
+            "replaceEntry" -> {
+                val entry = obj.optJSONObject("entry")?.let { entryFromJson(it) }
+                if (entry != null) {
+                    synchronized(queueLock) {
+                        accepted = nativeQueue.replaceEntry(obj.optString("entryId"), entry)
+                    }
+                }
+                if (accepted) { persistNativeQueue(); syncSleepContextFromQueue() }
+            }
+            "setMode" -> {
+                synchronized(queueLock) {
+                    nativeQueue.setMode(
+                        repeat = obj.optString("repeat", nativeQueue.repeat),
+                        shuffle = if (obj.has("shuffle")) obj.optBoolean("shuffle") else nativeQueue.shuffle,
+                        tier = obj.optString("tier", nativeQueue.tier),
+                    )
+                }
+                accepted = true
+                persistNativeQueue(); syncSleepContextFromQueue()
+            }
+            "clear" -> {
+                synchronized(queueLock) { nativeQueue.clear() }
+                accepted = true
+                persistNativeQueue(); syncSleepContextFromQueue()
+                handler.post {
+                    advanceToken++; activeChain = null
+                    playerRef?.stop(); playerRef?.clearMediaItems()
+                    cachedHasItem = false; cachedMediaId = ""
+                }
+            }
+            "next", "prev" -> {
+                accepted = synchronized(queueLock) { nativeQueue.entries.isNotEmpty() }
+                if (accepted) {
+                    val auto = obj.optBoolean("auto", false)
+                    handler.post { requestAdvance(type, auto) }
+                } else {
+                    reason = "empty-queue"
+                }
+            }
+            "state" -> accepted = true
+            else -> reason = "unknown-command"
+        }
+        val includeEntries = type == "replace" || type == "state"
+        return JSONObject()
+            .put("supported", true)
+            .put("accepted", accepted)
+            .put("adopted", adopted)
+            .put("wasCurrent", wasCurrent)
+            .put("reason", reason)
+            .put("state", queueStateJson(includeEntries))
+    }
+
+    /**
+     * JS load 已载入当前曲（MainActivity 主线程调用）：原生位置对齐到该
+     * 条目，记录 altUrls/降档计数供原生错误重试；commitEntry 时同步条目
+     * 内容（换源成功），fallback 试载不提交、失败不污染队列条目。
+     */
+    fun noteExternalLoad(obj: JSONObject) {
+        advanceToken++
+        activeChain = null
+        val entryId = obj.optString("id")
+        val source = obj.optString("source")
+        val sourceId = obj.optString("sourceId")
+        synchronized(queueLock) {
+            if (nativeQueue.indexOf(entryId) >= 0) {
+                nativeQueue.setCurrent(entryId)
+                if (obj.optBoolean("commitEntry", true)) {
+                    nativeQueue.replaceEntry(entryId, QueueEntry(
+                        entryId = entryId,
+                        trackId = obj.optString("trackId").ifBlank { "$source:$sourceId" },
+                        source = source, sourceId = sourceId,
+                        mediaMid = obj.optString("mediaMid").ifBlank { null },
+                        title = obj.optString("title"), artist = obj.optString("artist"),
+                        album = obj.optString("album"), artwork = obj.optString("artwork"),
+                        durationSec = obj.optLong("durationMs", 0L) / 1000.0,
+                        access = obj.optString("access").ifBlank { null },
+                        audioUrl = obj.optString("url").takeIf {
+                            it.startsWith("content://") || it.startsWith("file://")
+                        },
+                    ))
+                }
+            }
+            val tier = obj.optString("tier", "")
+            if (tier.isNotEmpty() && tier != nativeQueue.tier) {
+                nativeQueue.setMode(tier = tier)
+            }
+        }
+        persistNativeQueue(); syncSleepContextFromQueue()
+        val altArr = obj.optJSONArray("altUrls")
+        val altUrls = if (altArr == null) emptyList() else
+            (0 until altArr.length()).mapNotNull { altArr.optString(it).ifBlank { null } }
+        val headersObj = obj.optJSONObject("headers")
+        val headers = mutableMapOf<String, String>()
+        if (headersObj != null) for (k in headersObj.keys()) headers[k] = headersObj.optString(k)
+        currentLoad = CurrentLoad(
+            entryId = entryId, source = source, sourceId = sourceId,
+            altUrls = altUrls, altIndex = obj.optInt("altIndex", 0),
+            retryCap = obj.optInt("qualityCap", 0),
+            qualityLabel = obj.optString("quality"), headers = headers,
+            expectedDurationSec = obj.optLong("durationMs", 0L) / 1000.0,
+            access = obj.optString("access").ifBlank { null },
+            loadId = ++loadCounter,
+        )
+        pendingStatsEntry = null // JS 载入由 JS 记历史/统计
+        cachedHasItem = true
+        cachedMediaId = entryId
+        cachedPositionMs = obj.optLong("startPositionMs", 0L)
+        cachedDurationMs = 0L
+    }
+
+    /* ---------------- 0.46 Service 自动切歌 ---------------- */
+
+    fun requestAdvance(direction: String, auto: Boolean, forError: Boolean = false) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            handler.post { requestAdvance(direction, auto, forError) }
+            return
+        }
+        val delegate = delegateAvailable()
+        val plan: AdvancePlan
+        synchronized(queueLock) {
+            if (nativeQueue.entries.isEmpty()) {
+                // 队列未同步（旧状态）：有 JS 委托旧逻辑，无 JS 无操作不崩
+                if (delegate) commandListener?.invoke(direction)
+                return
+            }
+            if (auto && !forError && (stopsAtTrackEnd() ||
+                    (sleepMode == "timer" && sleepDeadlineMs in 1..System.currentTimeMillis()))
+            ) {
+                triggerSleepStop("ended")
+                return
+            }
+            plan = if (direction == "prev") {
+                nativeQueue.planPrev(cachedPositionMs / 1000.0, delegate)
+            } else {
+                nativeQueue.planNext(auto, delegate, forError = forError)
+            }
+        }
+        if (!auto) clearStopLatch()
+        Log.i(TAG, "advance dir=$direction auto=$auto forError=$forError kind=${plan.kind} " +
+            "candidates=${plan.candidateIndices} skipped=${plan.skippedUnsupported.size} delegate=$delegate")
+        when (plan.kind) {
+            AdvanceKind.EMPTY -> if (delegate) commandListener?.invoke(direction)
+            AdvanceKind.REPLAY -> {
+                advanceToken++; activeChain = null
+                val entry = synchronized(queueLock) { nativeQueue.current() }
+                playerRef?.seekTo(0); playerRef?.play()
+                cachedPositionMs = 0L
+                pendingStatsEntry = entry
+                if (entry != null) notifyJs(JSONObject()
+                    .put("type", "nativeReplay").put("entryId", entry.entryId)
+                    .put("index", synchronized(queueLock) { nativeQueue.currentIndex })
+                            .put("queueRev", synchronized(queueLock) { nativeQueue.revision }))
+            }
+            AdvanceKind.RESTART -> {
+                advanceToken++; activeChain = null
+                playerRef?.seekTo(0)
+                cachedPositionMs = 0L
+                val entry = synchronized(queueLock) { nativeQueue.current() }
+                if (entry != null) notifyJs(JSONObject()
+                    .put("type", "nativeRestart").put("entryId", entry.entryId)
+                    .put("index", synchronized(queueLock) { nativeQueue.currentIndex })
+                            .put("queueRev", synchronized(queueLock) { nativeQueue.revision }))
+            }
+            AdvanceKind.STOP -> {
+                advanceToken++; activeChain = null
+                playerRef?.pause()
+                if (direction == "next") { playerRef?.seekTo(0); cachedPositionMs = 0L }
+                if (plan.skippedUnsupported.isNotEmpty()) {
+                    lastDegradation = "原生切歌跳过不支持的 ${plan.skippedUnsupported.size} 首" +
+                        "（插件/LX/本地等）后停止：无可原生取链的下一首"
+                }
+                val entry = synchronized(queueLock) { nativeQueue.current() }
+                notifyJs(JSONObject()
+                    .put("type", "nativeStopped").put("reason", plan.reason)
+                    .put("entryId", entry?.entryId ?: "")
+                    .put("index", synchronized(queueLock) { nativeQueue.currentIndex })
+                    .put("skippedUnsupported", JSONArray(plan.skippedUnsupported)))
+            }
+            AdvanceKind.CANDIDATES -> {
+                if (plan.skippedUnsupported.isNotEmpty()) {
+                    lastDegradation = "原生切歌已跳过不支持的 ${plan.skippedUnsupported.size} 首" +
+                        "（插件/LX/本地等，Activity 不存在时无法取链）"
+                }
+                val chain = AdvanceChain(plan, 0, auto, direction, ++advanceToken)
+                activeChain = chain
+                tryCandidate(chain)
+            }
+        }
+    }
+
+    private fun tryCandidate(chain: AdvanceChain) {
+        val entry: QueueEntry
+        val index: Int
+        synchronized(queueLock) {
+            index = chain.plan.candidateIndices.getOrNull(chain.pos) ?: -1
+            val e = nativeQueue.entries.getOrNull(index)
+            if (e == null) {
+                handler.post { advanceFailure(chain, null, "QUEUE_CHANGED", "队列已变化") }
+                return
+            }
+            entry = e
+            nativeQueue.setCurrent(entry.entryId) // 位置权威先移动，JS 按事件对齐
+        }
+        persistNativeQueue(); syncSleepContextFromQueue()
+        notifyJs(JSONObject()
+            .put("type", "nativeTransition").put("phase", "loading")
+            .put("entryId", entry.entryId).put("index", index)
+            .put("auto", chain.auto).put("direction", chain.direction)
+            .put("source", entry.source).put("title", entry.title))
+        entry.directUrl?.let { direct ->
+            // 本地 content/file 直接 load（双通道之一），不取链不改 entryId
+            loadUrl(entry, direct, emptyList(), altIndex = 0, retryCap = 0,
+                qualityLabel = "", headers = emptyMap(), auto = chain.auto)
+            activeChain = null
+            return
+        }
+        if (!entry.nativeSupported) {
+            if (delegateAvailable()) {
+                activeChain = null
+                notifyJs(JSONObject()
+                    .put("type", "delegateUnsupported")
+                    .put("entryId", entry.entryId).put("index", index)
+                    .put("auto", chain.auto).put("direction", chain.direction)
+                    .put("source", entry.source))
+            } else {
+                advanceFailure(chain, entry, "NATIVE_UNSUPPORTED",
+                    "${entry.source} 不支持原生切歌取链")
+            }
+            return
+        }
+        resolveAndLoad(entry, retryCap = 0, auto = chain.auto, token = chain.token,
+            chain = chain) { code, msg ->
+            advanceFailure(chain, entry, code, msg)
+        }
+    }
+
+    /**
+     * in-flight 自动/手动切歌有效性：候选仍为当前条目 -> 有效（结构变更
+     * 不打断，下一决策读最新队列）；候选已被删除 -> 失效，auto 链按删除
+     * 后当前 index 重决策（播删除语义选定的条目），手动链交 JS remove
+     * 流程载入不重入；候选仍在队但位置被手动命令移走 -> 放弃不重入。
+     */
+    private fun chainStillValid(chain: AdvanceChain, entry: QueueEntry): Boolean {
+        val (exists, isCurrent, currentIdx) = synchronized(queueLock) {
+            Triple(
+                nativeQueue.indexOf(entry.entryId) >= 0,
+                nativeQueue.current()?.entryId == entry.entryId,
+                nativeQueue.currentIndex,
+            )
+        }
+        if (isCurrent) return true
+        activeChain = null
+        if (!exists && chain.auto && currentIdx >= 0) {
+            Log.i(TAG, "advance invalidated by removal entry=${entry.entryId}, " +
+                "re-decide at index=$currentIdx")
+            val plan = AdvancePlan(AdvanceKind.CANDIDATES, candidateIndices = listOf(currentIdx))
+            val next = AdvanceChain(plan, 0, auto = true, chain.direction, ++advanceToken)
+            activeChain = next
+            tryCandidate(next)
+        } else {
+            Log.i(TAG, "advance abandoned entry=${entry.entryId} exists=$exists auto=${chain.auto}")
+        }
+        return false
+    }
+
+    private fun advanceFailure(chain: AdvanceChain, entry: QueueEntry?, code: String, message: String) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            handler.post { advanceFailure(chain, entry, code, message) }
+            return
+        }
+        if (chain.token != advanceToken) return
+        lastQueueError = "$code $message"
+        Log.w(TAG, "advance failure entry=${entry?.entryId} source=${entry?.source} code=$code")
+        if (delegateAvailable() && entry != null) {
+            // JS 存活：跨源 fallback 只在 JS（原生无跨源 fallback，如实降级）
+            activeChain = null
+            notifyJs(JSONObject()
+                .put("type", "delegateFailure")
+                .put("entryId", entry.entryId)
+                .put("index", synchronized(queueLock) { nativeQueue.currentIndex })
+                .put("code", code).put("message", message)
+                .put("auto", chain.auto).put("exhaustedAltDowngrade", true))
+            return
+        }
+        if (chain.pos + 1 < chain.plan.candidateIndices.size) {
+            lastDegradation = "原生切歌无跨源 fallback：${entry?.source ?: ""} 取链失败" +
+                "（$code）后跳过该条目继续下一首"
+            val next = chain.copy(pos = chain.pos + 1)
+            activeChain = next
+            tryCandidate(next)
+            return
+        }
+        activeChain = null
+        lastDegradation = "原生切歌无跨源 fallback：${entry?.source ?: ""} 取链失败" +
+            "（$code）且无更多可播候选，已停止"
+        playerRef?.pause()
+        notifyJs(JSONObject()
+            .put("type", "nativeStopped").put("reason", "resolve-failed")
+            .put("code", code).put("message", message)
+            .put("entryId", entry?.entryId ?: "")
+            .put("index", synchronized(queueLock) { nativeQueue.currentIndex })
+                            .put("queueRev", synchronized(queueLock) { nativeQueue.revision }))
+    }
+
+    /** 后台取链（NativeResolver）后主线程载入；token 过期丢弃。 */
+    private fun resolveAndLoad(
+        entry: QueueEntry, retryCap: Int, auto: Boolean, token: Long,
+        chain: AdvanceChain? = null,
+        onFailure: (String, String) -> Unit,
+    ) {
+        val tier = synchronized(queueLock) { nativeQueue.tier }
+        resolveExecutor.execute {
+            try {
+                val result = NativeResolver.resolve(this, NativeResolver.Request(
+                    source = entry.source, sourceId = entry.sourceId,
+                    mediaMid = entry.mediaMid, tier = tier, retryCap = retryCap,
+                    expectedDurationSec = entry.durationSec, access = entry.access,
+                ))
+                handler.post {
+                    if (token != advanceToken) return@post
+                    // 双写竞态：in-flight 期间队列结构变更（queueRev 变化）时，
+                    // 候选仍在队且仍是当前条目才载入（move/enqueue/删他条
+                    // 原子生效、下一决策读最新队列）；候选被删则失效并按
+                    // 删除后 index 重决策；位置被手动命令移走则放弃（手动优先）。
+                    if (chain != null && !chainStillValid(chain, entry)) return@post
+                    loadResolved(entry, result, retryCap, auto)
+                }
+            } catch (e: NativeResolver.ResolveException) {
+                handler.post {
+                    if (token == advanceToken &&
+                        (chain == null || chainStillValid(chain, entry))
+                    ) onFailure(e.code, e.message ?: e.code)
+                }
+            } catch (e: Exception) {
+                handler.post {
+                    if (token == advanceToken &&
+                        (chain == null || chainStillValid(chain, entry))
+                    ) {
+                        onFailure("NATIVE_RESOLVE_FAILED", e.message ?: "原生取链失败")
+                    }
+                }
+            }
+        }
+    }
+
+    private fun loadResolved(
+        entry: QueueEntry, result: NativeResolver.Result, retryCap: Int, auto: Boolean,
+    ) {
+        loadUrl(
+            entry, result.url, result.altUrls, altIndex = 0, retryCap = retryCap,
+            qualityLabel = result.qualityLabel ?: "", headers = result.headers, auto = auto,
+        )
+    }
+
+    private fun loadUrl(
+        entry: QueueEntry, url: String, altUrls: List<String>, altIndex: Int,
+        retryCap: Int, qualityLabel: String, headers: Map<String, String>, auto: Boolean,
+    ) {
+        val player = playerRef ?: return
+        currentAllowPrivate = false // 四内置源均为公网
+        // headers：当前 url + altUrls（下一候选）保留，防驱逐后备选 host 403
+        if (headers.isNotEmpty()) {
+            putStreamHeaders(url, headers, altUrls.toSet())
+        } else {
+            retainStreamHeaders(setOf(url) + altUrls.toSet())
+        }
+        // 响度 onTrack 同步（换源键不同不复用增益）
+        loudnessProcessor?.onTrack(
+            "${entry.source}:${entry.sourceId}",
+            (entry.durationSec * 1000).toLong(), 0L,
+        )
+        val metadata = MediaMetadata.Builder()
+            .setTitle(entry.title.ifBlank { "未知曲目" })
+            .setArtist(entry.artist.ifBlank { "未知艺人" })
+            .setAlbumTitle(entry.album)
+            .apply {
+                if (entry.artwork.startsWith("https://")) {
+                    setArtworkUri(android.net.Uri.parse(entry.artwork))
+                }
+            }
+            .build()
+        val item = MediaItem.Builder()
+            .setUri(url).setMediaId(entry.entryId).setMediaMetadata(metadata).build()
+        currentLoad = CurrentLoad(
+            entryId = entry.entryId, source = entry.source, sourceId = entry.sourceId,
+            altUrls = altUrls, altIndex = altIndex, retryCap = retryCap,
+            qualityLabel = qualityLabel, headers = headers,
+            expectedDurationSec = entry.durationSec, access = entry.access,
+            loadId = ++loadCounter,
+        )
+        cachedHasItem = true
+        cachedMediaId = entry.entryId
+        cachedPositionMs = 0L
+        cachedDurationMs = 0L
+        pendingStatsEntry = entry
+        syncSleepContextFromQueue()
+        val uri = android.net.Uri.parse(url)
+        Log.i(TAG, "native load source=${entry.source} quality=$qualityLabel " +
+            "host=${uri.host ?: uri.scheme} altIndex=$altIndex retryCap=$retryCap")
+        player.setMediaItem(item)
+        player.prepare()
+        val blocked = consumeAutoplayBlocked(auto)
+        player.playWhenReady = !blocked
+        notifyJs(JSONObject()
+            .put("type", "nativeTransition").put("phase", "loaded")
+            .put("entryId", entry.entryId)
+            .put("index", synchronized(queueLock) { nativeQueue.currentIndex })
+            .put("quality", qualityLabel).put("source", entry.source))
+    }
+
+    /** 当前曲失败（播放错误/完整性）：JS 存活委托跨源 fallback，否则原生跳过。 */
+    private fun failurePath(code: String, message: String, exhaustedAltDowngrade: Boolean) {
+        lastQueueError = "$code $message"
+        val entry = synchronized(queueLock) { nativeQueue.current() }
+        if (delegateAvailable()) {
+            notifyJs(JSONObject()
+                .put("type", "delegateFailure")
+                .put("entryId", entry?.entryId ?: cachedMediaId)
+                .put("index", synchronized(queueLock) { nativeQueue.currentIndex })
+                .put("code", code).put("message", message)
+                .put("auto", true).put("exhaustedAltDowngrade", exhaustedAltDowngrade))
+            return
+        }
+        // 连续不可播上限：最多跳过队列长度首，超限停 error 不无限循环
+        consecutiveNativeFailures++
+        val queueSize = synchronized(queueLock) { nativeQueue.entries.size }
+        if (consecutiveNativeFailures > maxOf(1, queueSize)) {
+            lastDegradation = "连续 $consecutiveNativeFailures 首不可播（$code），已达上限停止"
+            playerRef?.pause()
+            notifyJs(JSONObject()
+                .put("type", "nativeStopped").put("reason", "resolve-failed")
+                .put("code", code).put("message", message)
+                .put("entryId", entry?.entryId ?: "")
+                .put("index", synchronized(queueLock) { nativeQueue.currentIndex }))
+            return
+        }
+        lastDegradation = "原生播放失败无跨源 fallback（$code），跳过当前条目" +
+            "（连续失败 $consecutiveNativeFailures/$queueSize）"
+        requestAdvance("next", auto = true, forError = true)
+    }
+
+    private fun handleNativePlayerError(error: PlaybackException) {
+        val load = currentLoad ?: return
+        if (errorHandledLoadId == load.loadId) return
+        errorHandledLoadId = load.loadId
+        Log.e(TAG, "native player error code=${error.errorCodeName} entry=${load.entryId} " +
+            "source=${load.source} altIndex=${load.altIndex} retryCap=${load.retryCap}")
+        val entry = synchronized(queueLock) {
+            nativeQueue.entries.firstOrNull { it.entryId == load.entryId }
+        }
+        val jsCode = when {
+            error.errorCodeName.contains("NETWORK") || error.errorCodeName.contains("IO_") -> "MEDIA_NETWORK"
+            error.errorCodeName.contains("DECOD") || error.errorCodeName.contains("PARSING") -> "MEDIA_DECODE"
+            error.errorCodeName.contains("UNSUPPORTED") || error.errorCodeName.contains("FORMAT") -> "MEDIA_UNSUPPORTED"
+            else -> "MEDIA_ERROR"
+        }
+        if (entry == null || !entry.nativeSupported) {
+            // 插件/LX/本地等 JS 载入曲目：alt/降档/换源都在 JS，委托处理
+            failurePath(jsCode, "播放失败（${error.errorCodeName}）", exhaustedAltDowngrade = false)
+            return
+        }
+        // 同档 altUrls 备选 host 先行（与 JS 顺序一致）
+        if (load.altIndex < load.altUrls.size) {
+            val nextAlt = load.altIndex + 1
+            loadUrl(entry, load.altUrls[load.altIndex], load.altUrls, nextAlt,
+                load.retryCap, load.qualityLabel, load.headers, auto = true)
+            return
+        }
+        // 再降档取链
+        val tier = synchronized(queueLock) { nativeQueue.tier }
+        if (load.retryCap < NativeResolver.maxDowngradeRetries(entry.source, tier)) {
+            val token = ++advanceToken
+            resolveAndLoad(entry, load.retryCap + 1, auto = true, token = token) { code, msg ->
+                failurePath(code, msg, exhaustedAltDowngrade = true)
+            }
+            return
+        }
+        failurePath(jsCode, "播放失败（${error.errorCodeName}）", exhaustedAltDowngrade = true)
+    }
+
+    /**
+     * 完整性校验原生路径（与 JS audio-validation 同口径）：确认试听/截断
+     * 才走失败路径；可疑/码率不一致只记日志（JS 存活时其侧记健康/诊断）。
+     * 返回 true 表示已接管（调用方不要再按正常播完切歌）。
+     */
+    private fun checkIntegrity(ended: Boolean): Boolean {
+        val load = currentLoad ?: return false
+        val player = playerRef ?: return false
+        if (player.duration <= 0) return false
+        if (ended) {
+            if (integrityEndedCheckedLoadId == load.loadId) return false
+            integrityEndedCheckedLoadId = load.loadId
+        } else {
+            if (integrityPlayCheckedLoadId == load.loadId) return false
+            integrityPlayCheckedLoadId = load.loadId
+        }
+        var bitrateKbps = 0
+        try {
+            for (group in player.currentTracks.groups) {
+                if (group.type != C.TRACK_TYPE_AUDIO) continue
+                for (i in 0 until group.length) {
+                    if (!group.isTrackSelected(i)) continue
+                    val br = group.getTrackFormat(i).bitrate
+                    if (br > 0) bitrateKbps = br / 1000
+                }
+            }
+        } catch (e: Exception) { /* 读不到码率按未知 */ }
+        val r = NativeResolver.validateIntegrity(
+            expectedDuration = load.expectedDurationSec,
+            actualDuration = player.duration / 1000.0,
+            access = load.access, source = load.source,
+            qualityLabel = load.qualityLabel, bitrateKbps = bitrateKbps, ended = ended,
+        )
+        if (r.status == "VALID" || r.status == "UNKNOWN" || r.status == "EXEMPT") return false
+        Log.w(TAG, "integrity ${r.status} code=${r.code} source=${load.source} " +
+            "expected=${r.expectedDuration} actual=${r.actualDuration} ended=$ended")
+        if (!r.shouldFallback) return false
+        failurePath(
+            r.code,
+            if (r.status == "TRUNCATED") "音频内容提前截断" else "检测到试听片段",
+            exhaustedAltDowngrade = true,
+        )
+        return true
+    }
+
+    private fun beginNativeStats(entry: QueueEntry) {
+        try {
+            flushStatsSegment("native-begin")
+            val store = statsStore ?: PlayStatsStore(this).also { statsStore = it }
+            val id = store.begin(JSONObject()
+                .put("trackKey", "${entry.source}:${entry.sourceId}")
+                .put("source", entry.source).put("sourceId", entry.sourceId)
+                .put("title", entry.title).put("artist", entry.artist)
+                .put("album", entry.album).put("artwork", entry.artwork)
+                .put("duration", entry.durationSec.toInt()))
+            PlayStatsStore.setCurrentEventId(this, id)
+            onStatsEventBegan()
+        } catch (e: Exception) {
+            Log.w(TAG, "beginNativeStats failed: ${e.message}")
+        }
+    }
+
     companion object {
         private const val TAG = "Sonic"
         const val ACTION_PREV = "com.ning.sonic.PREV"
         const val ACTION_NEXT = "com.ning.sonic.NEXT"
         const val ACTION_SLEEP_CANCEL = "com.ning.sonic.SLEEP_CANCEL"
         private const val SLEEP_FADE_SECS = 12.0
+        private const val MAX_NATIVE_QUEUE = 2000
 
         /** 0.20 服务实例通道（音量/睡眠桥方法经此访问；未启动时为 null）。 */
         @Volatile
@@ -661,8 +1535,9 @@ class PlaybackService : MediaSessionService() {
         var loudnessProcessor: LoudnessProcessor? = null
 
         /**
-         * 通知栏上一首/下一首的转发通道。Activity 存活时注册；
-         * 进程被杀后 JS 队列已不存在，此时切歌无操作（播放/暂停仍可用）。
+         * JS 委托/事件通道。Activity 存活时注册：原生切歌事件与
+         * delegateUnsupported/delegateFailure（JSON 字符串）经此回 JS；
+         * Activity 不存在时为 null，Service 自行切歌/跳过降级。
          */
         @Volatile
         var commandListener: ((String) -> Unit)? = null
@@ -684,20 +1559,38 @@ class PlaybackService : MediaSessionService() {
         private const val STREAM_HEADERS_MAX = 8
         private const val STREAM_HEADERS_TTL_MS = 30 * 60_000L
 
-        fun putStreamHeaders(url: String, headers: Map<String, String>) {
+        /**
+         * 写入当前曲请求头；keepUrls（altUrls 下一候选）同 headers 一并保留，
+         * 防驱逐后备选 host 无 Referer 403。旧曲条目清掉，上限/TTL 不变，
+         * 驱逐时不淘汰当前与 keepUrls。
+         */
+        fun putStreamHeaders(
+            url: String, headers: Map<String, String>, keepUrls: Set<String> = emptySet(),
+        ) {
             val now = System.currentTimeMillis()
-            streamHeaderTimes.entries.removeIf { now - it.value > STREAM_HEADERS_TTL_MS }
-            streamHeaders.keys.retainAll(streamHeaderTimes.keys + url)
-            // 切歌：旧曲请求头不再需要，只留当前曲
-            streamHeaders.keys.removeIf { it != url }
-            streamHeaderTimes.keys.removeIf { it != url }
-            streamHeaders[url] = headers
-            streamHeaderTimes[url] = now
+            val keep = keepUrls + url
+            streamHeaderTimes.entries.removeIf {
+                now - it.value > STREAM_HEADERS_TTL_MS && it.key !in keep
+            }
+            streamHeaders.keys.retainAll(streamHeaderTimes.keys + keep)
+            streamHeaders.keys.removeIf { it !in keep }
+            streamHeaderTimes.keys.removeIf { it !in keep }
+            for (u in keep) {
+                streamHeaders[u] = headers
+                streamHeaderTimes[u] = now
+            }
             while (streamHeaders.size > STREAM_HEADERS_MAX) {
-                val oldest = streamHeaderTimes.entries.minByOrNull { it.value } ?: break
+                val oldest = streamHeaderTimes.entries
+                    .filter { it.key !in keep }.minByOrNull { it.value } ?: break
                 streamHeaders.remove(oldest.key)
                 streamHeaderTimes.remove(oldest.key)
             }
+        }
+
+        /** 无请求头时只保留当前+候选 url 的既有条目，清旧曲。 */
+        fun retainStreamHeaders(keepUrls: Set<String>) {
+            streamHeaders.keys.removeIf { it !in keepUrls }
+            streamHeaderTimes.keys.removeIf { it !in keepUrls }
         }
 
         fun clearStreamHeaders() {
