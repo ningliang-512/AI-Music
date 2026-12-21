@@ -1,0 +1,101 @@
+{
+  "comment": "0.45 原生取链 parity 共享 fixture：JS (test-resolve-parity.mjs) 与 Kotlin (NativeResolverTest) 读同一份，断言 params/cap/url/altUrls/quality/headers/errorCode 一致。response 为音源 handle() 返回的 JSON 对象。",
+  "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+  "cases": [
+    {
+      "name": "qq lossless ok with altUrls and mediamid",
+      "source": "qqmusic", "tier": "lossless", "retryCap": 0,
+      "track": { "sourceId": "0039MnYb0qxYhV", "mediaMid": "001LXm8L0B3xYz" },
+      "response": { "data": { "url": "https://isure.stream.qqmusic.qq.com/a.flac", "altUrls": ["https://ws.stream.qqmusic.qq.com/a.flac"], "quality": "FLAC无损", "preview": false } },
+      "expected": { "ok": true, "cap": 0, "params": { "songmid": "0039MnYb0qxYhV", "mediamid": "001LXm8L0B3xYz" },
+        "url": "https://isure.stream.qqmusic.qq.com/a.flac",
+        "altUrls": ["https://ws.stream.qqmusic.qq.com/a.flac"], "qualityLabel": "FLAC无损",
+        "headers": { "Referer": "https://y.qq.com/" } }
+    },
+    {
+      "name": "qq high retry1 cap=2",
+      "source": "qqmusic", "tier": "high", "retryCap": 1,
+      "track": { "sourceId": "mid2" },
+      "response": { "data": { "url": "https://cdn.example.com/qq192.mp3", "quality": "192k", "preview": false } },
+      "expected": { "ok": true, "cap": 2, "params": { "songmid": "mid2", "cap": "2" },
+        "url": "https://cdn.example.com/qq192.mp3", "altUrls": [], "qualityLabel": "192k",
+        "headers": { "Referer": "https://y.qq.com/" } }
+    },
+    {
+      "name": "netease standard cap=2 preview rejected",
+      "source": "netease", "tier": "standard", "retryCap": 0,
+      "track": { "sourceId": "123456" },
+      "response": { "data": { "url": "https://music.126.net/preview.mp3", "quality": "128k", "preview": true } },
+      "expected": { "ok": false, "cap": 2, "params": { "id": "123456", "cap": "2" },
+        "errorCode": "PLATFORM_PREVIEW_ONLY", "qualityLabel": "128k",
+        "headers": { "Referer": "https://music.163.com/" } }
+    },
+    {
+      "name": "netease lossless ok altUrls dedup kept as-is",
+      "source": "netease", "tier": "lossless", "retryCap": 0,
+      "track": { "sourceId": "789" },
+      "response": { "data": { "url": "https://music.126.net/a.flac", "altUrls": ["https://music.126.net/b.flac"], "quality": "无损", "preview": false } },
+      "expected": { "ok": true, "cap": 0, "params": { "id": "789" },
+        "url": "https://music.126.net/a.flac", "altUrls": ["https://music.126.net/b.flac"],
+        "qualityLabel": "无损", "headers": { "Referer": "https://music.163.com/" } }
+    },
+    {
+      "name": "bodian paid hard block error passthrough",
+      "source": "bodian", "tier": "lossless", "retryCap": 0,
+      "track": { "sourceId": "555" },
+      "response": { "error": { "code": "BODIAN_PREVIEW_ONLY", "message": "波点仅返回试听片段" } },
+      "expected": { "ok": false, "cap": 0, "params": { "id": "555" },
+        "errorCode": "BODIAN_PREVIEW_ONLY", "headers": {} }
+    },
+    {
+      "name": "bodian high cap=1 ok no headers",
+      "source": "bodian", "tier": "high", "retryCap": 0,
+      "track": { "sourceId": "556" },
+      "response": { "data": { "url": "https://bd.example.com/a.mp3", "quality": "320k", "preview": false } },
+      "expected": { "ok": true, "cap": 1, "params": { "id": "556", "cap": "1" },
+        "url": "https://bd.example.com/a.mp3", "altUrls": [], "qualityLabel": "320k", "headers": {} }
+    },
+    {
+      "name": "kuwo standard cap=1 ok",
+      "source": "kuwo", "tier": "standard", "retryCap": 0,
+      "track": { "sourceId": "777" },
+      "response": { "data": { "url": "https://kuwo.example.com/a.aac", "quality": "96k", "preview": false } },
+      "expected": { "ok": true, "cap": 1, "params": { "id": "777", "cap": "1" },
+        "url": "https://kuwo.example.com/a.aac", "altUrls": [], "qualityLabel": "96k", "headers": {} }
+    },
+    {
+      "name": "kuwo no stream empty url",
+      "source": "kuwo", "tier": "lossless", "retryCap": 0,
+      "track": { "sourceId": "778" },
+      "response": { "data": { "url": "", "quality": "", "preview": false } },
+      "expected": { "ok": false, "cap": 0, "params": { "id": "778" },
+        "errorCode": "PLATFORM_NO_STREAM", "headers": {} }
+    },
+    {
+      "name": "qq non-http url rejected",
+      "source": "qqmusic", "tier": "standard", "retryCap": 0,
+      "track": { "sourceId": "mid3", "mediaMid": "mm3" },
+      "response": { "data": { "url": "ftp://example.com/a.mp3", "preview": false } },
+      "expected": { "ok": false, "cap": 3, "params": { "songmid": "mid3", "mediamid": "mm3", "cap": "3" },
+        "errorCode": "PLATFORM_NO_STREAM", "headers": { "Referer": "https://y.qq.com/" } }
+    },
+    {
+      "name": "netease missing data no stream",
+      "source": "netease", "tier": "high", "retryCap": 0,
+      "track": { "sourceId": "999" },
+      "response": { "data": null },
+      "expected": { "ok": false, "cap": 1, "params": { "id": "999", "cap": "1" },
+        "errorCode": "PLATFORM_NO_STREAM", "headers": { "Referer": "https://music.163.com/" } }
+    }
+  ],
+  "integrityCases": [
+    { "name": "valid", "expected": 240, "actual": 238, "source": "qqmusic", "status": "VALID", "shouldFallback": false },
+    { "name": "suspect preview record only", "expected": 240, "actual": 100, "source": "netease", "status": "SUSPECT_PREVIEW", "shouldFallback": false },
+    { "name": "preview confirmed by access", "expected": 240, "actual": 100, "source": "netease", "access": "preview", "status": "PREVIEW_CONFIRMED", "shouldFallback": true },
+    { "name": "preview confirmed by 45s rule", "expected": 200, "actual": 30, "source": "bodian", "status": "PREVIEW_CONFIRMED", "shouldFallback": true },
+    { "name": "truncated on ended", "expected": 240, "actual": 100, "source": "kuwo", "ended": true, "status": "TRUNCATED", "shouldFallback": true },
+    { "name": "quality mismatch warn only", "expected": 240, "actual": 240, "source": "qqmusic", "qualityLabel": "320k", "bitrateKbps": 128, "status": "QUALITY_MISMATCH", "shouldFallback": false },
+    { "name": "exempt plugin", "expected": 240, "actual": 30, "source": "plugin:bilibili", "status": "EXEMPT", "shouldFallback": false },
+    { "name": "unknown duration", "expected": 0, "actual": 30, "source": "qqmusic", "status": "UNKNOWN", "shouldFallback": false }
+  ]
+}

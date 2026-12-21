@@ -49,6 +49,13 @@ async function throttle(platformId) {
   lastCallAt.set(platformId, Date.now());
 }
 
+/** {error:{code,message}} 业务错误透传（0.45 抽纯函数与原生 parity 对比）。 */
+export function throwIfApiError(json) {
+  if (json?.error?.message) {
+    throw new AppError(json.error.code || 'PLATFORM_ERROR', json.error.message, { retriable: false });
+  }
+}
+
 /**
  * 发起一次平台 API 请求。
  * @param {string} platformId
@@ -95,9 +102,7 @@ export async function apiRequest(platformId, path, opts = {}) {
       headers,
     });
     // 原生音源层/本地代理以 {error:{code,message}} 返回业务错误，透传给 UI
-    if (json?.error?.message) {
-      throw new AppError(json.error.code || 'PLATFORM_ERROR', json.error.message, { retriable: false });
-    }
+    throwIfApiError(json);
     return json;
   } catch (err) {
     if (err instanceof AppError && err.code === 'SOURCE_HTTP') {
@@ -165,6 +170,50 @@ function mapRaw(raw, pick, platformId) {
     access: accessOf(platformId, raw),
   });
   return track;
+}
+
+/**
+ * 取链参数组装（0.45 抽为纯函数，与原生 NativeResolver.buildParams 双端
+ * fixture 对比锁定）：id 参数名按源（QQ songmid / 其余 id），mediamid 透传，
+ * cap 为 effectiveCap（档位 baseCap + 降档重试），0 时不下发。
+ */
+export function streamQueryParams(track, idParam, qualityCap) {
+  const query = { [idParam]: track.sourceId };
+  if (track.mediaMid) query.mediamid = track.mediaMid;
+  // 降档重试：cap=1 跳过无损档，cap=2 再降一档（原生层按源解释）
+  if (qualityCap) query.cap = qualityCap;
+  return query;
+}
+
+/**
+ * 取链响应加工（0.45 抽为纯函数，与原生 NativeResolver.processResponse
+ * 双端 fixture 对比锁定）：quality/altUrls/headers 挂到 track（preview
+ * 抛错前已挂载，与原行为一致）；preview 不冒充、无地址明确报错。
+ * error 响应在 apiRequest 层已透传抛出，不进这里。
+ */
+export function processStreamResponse(config, json, track, streamPath = 'data.url') {
+  const name = config.name || config.id;
+  if (json?.data?.quality) track.qualityLabel = String(json.data.quality);
+  if (Array.isArray(json?.data?.altUrls)) track.altUrls = json.data.altUrls;
+  // 部分 CDN 防盗链校验 Referer/UA（网易云 music.126.net 实测 403），
+  // 取链时把播放请求头挂到曲目上，原生层按 URL 注入 ExoPlayer。
+  if (config.streamHeaders) track.headers = { ...config.streamHeaders };
+  if (json?.data?.preview) {
+    throw new AppError(
+      'PLATFORM_PREVIEW_ONLY',
+      `${name} 仅返回试听片段：当前账号无该曲目完整播放权益`,
+      { retriable: false },
+    );
+  }
+  const url = getPath(json, streamPath);
+  if (!url || !/^https?:/i.test(String(url))) {
+    throw new AppError(
+      'PLATFORM_NO_STREAM',
+      `${name} 未返回可播放地址：该曲目可能需要有效会员授权，或不在你申请到的接口范围内`,
+      { retriable: false },
+    );
+  }
+  return String(url);
 }
 
 /**
@@ -256,36 +305,13 @@ export function createPlatformSource(config) {
 
     async resolveUrl(track, opts = {}) {
       if (track.audioUrl && /^https?:/i.test(track.audioUrl)) return track.audioUrl;
-      const query = { [idParam]: track.sourceId };
-      if (track.mediaMid) query.mediamid = track.mediaMid;
-      // 降档重试：cap=1 跳过无损档，cap=2 再降一档（原生层按源解释）
-      if (opts.qualityCap) query.cap = opts.qualityCap;
+      const query = streamQueryParams(track, idParam, opts.qualityCap);
       const json = await apiRequest(id, endpoints.stream, {
         ...baseOpts,
         query,
         signal: opts.signal, // 0.15：切歌取消旧取链请求
       });
-      if (json?.data?.quality) track.qualityLabel = String(json.data.quality);
-      if (Array.isArray(json?.data?.altUrls)) track.altUrls = json.data.altUrls;
-      // 部分 CDN 防盗链校验 Referer/UA（网易云 music.126.net 实测 403），
-      // 取链时把播放请求头挂到曲目上，原生层按 URL 注入 ExoPlayer。
-      if (config.streamHeaders) track.headers = { ...config.streamHeaders };
-      if (json?.data?.preview) {
-        throw new AppError(
-          'PLATFORM_PREVIEW_ONLY',
-          `${name} 仅返回试听片段：当前账号无该曲目完整播放权益`,
-          { retriable: false },
-        );
-      }
-      const url = getPath(json, pick.stream);
-      if (!url || !/^https?:/i.test(String(url))) {
-        throw new AppError(
-          'PLATFORM_NO_STREAM',
-          `${name} 未返回可播放地址：该曲目可能需要有效会员授权，或不在你申请到的接口范围内`,
-          { retriable: false },
-        );
-      }
-      return String(url);
+      return processStreamResponse(config, json, track, pick.stream);
     },
   };
 }
