@@ -4,9 +4,14 @@
  * { version, date, added?: [], improved?: [], fixed?: [] }，每条一句话人话要点。
  * APP_VERSION 须与 app/build.gradle.kts 的 versionName 同步。
  */
-export const APP_VERSION = '0.46.0';
+export const APP_VERSION = '0.47.0';
 
 export const CHANGELOG = [
+  {
+    version: '0.47.0',
+    date: '2026-12-21',
+    improved: ['播放页改上下分屏：封面缩小置顶、进度与控制条常驻、歌词在下方滚动可点行跳转，逐字填充跟进与已唱/当前/未唱三档层次，手动滚动歌词会暂停跟随；可切全屏歌词，返回键先退全屏再收起'],
+  },
   {
     version: '0.46.0',
     date: '2026-12-21',

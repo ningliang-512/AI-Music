@@ -46,6 +46,8 @@ let lyricLines = [];
 let lyricActive = -1;
 
 let lyricPlain = [];
+let lyricFollowPauseUntil = 0; // 0.47 手动滚动暂停跟随截止时间
+let lyricScrollRaf = 0;
 let lyricHasTrans = false;
 
 function currentLyricOffsetMs() {
@@ -75,7 +77,7 @@ function renderLyrics(data, emptyText) {
     // 0.21 逐字行：每字一个 span，扫光由 rAF 更新 --p / done 类
     const body = l.words?.length
       ? l.words.map((w) => `<span class="lyric-w">${escapeHtml(w.text)}</span>`).join('')
-      : escapeHtml(l.text);
+      : `<span class="lyric-fill">${escapeHtml(l.text)}</span>`;
     return `<div class="lyric-line${l.words?.length ? ' word' : ''}" data-i="${i}">${body}` +
       (bilingual && l.trans
         ? `<span class="lyric-trans">${escapeHtml(l.trans)}</span>` : '') +
@@ -85,7 +87,8 @@ function renderLyrics(data, emptyText) {
     ? plainHtml + linesHtml
     : `<div class="lyric-empty">${escapeHtml(emptyText || '暂无歌词')}</div>`;
   box.scrollTop = 0;
-  syncLyric(extrapolatedPosition());
+  lyricFollowPauseUntil = 0;
+  syncLyric(extrapolatedPosition(), true);
   ensureWordSweep();
 }
 
@@ -125,20 +128,41 @@ async function loadLyrics(track) {
   }
 }
 
-function syncLyric(position) {
+function animateLyricScroll(box, target) {
+  cancelAnimationFrame(lyricScrollRaf);
+  const from = box.scrollTop;
+  const delta = target - from;
+  if (Math.abs(delta) < 1) return;
+  const t0 = performance.now();
+  const step = (now) => {
+    const p = Math.min(1, (now - t0) / 450);
+    box.scrollTop = from + delta * (1 - Math.pow(1 - p, 3)); // easeOutCubic
+    if (p < 1) lyricScrollRaf = requestAnimationFrame(step);
+  };
+  lyricScrollRaf = requestAnimationFrame(step);
+}
+
+function syncLyric(position, force = false) {
   if (!lyricLines.length) return;
-  // 0.20：统一偏移基线（全局默认含原 +0.2s + 单曲偏移），不再硬编码
   const idx = activeLyricIndex(lyricLines, position, currentLyricOffsetMs() / 1000);
-  if (idx === lyricActive) return;
-  lyricActive = idx;
   const box = $('sheetLyrics');
   if (!box) return;
+  if (idx === lyricActive && !force) return;
+  lyricActive = idx;
   box.querySelectorAll('.lyric-line').forEach((el, i) => {
     el.classList.toggle('on', i === idx);
+    el.classList.toggle('sung', i < idx);
+    const d = Math.abs(i - idx);
+    el.style.opacity = i === idx ? '1'
+      : i < idx ? String(Math.max(0.18, 0.55 - d * 0.14))
+        : String(Math.max(0.22, 1 - d * 0.22));
   });
   const active = box.querySelector('.lyric-line.on');
-  if (active) {
-    box.scrollTo({ top: active.offsetTop - box.clientHeight / 2 + active.clientHeight / 2, behavior: 'smooth' });
+  if (active && (force || Date.now() >= lyricFollowPauseUntil)) {
+    // 0.47 锚点 42%：滚动公式与 .sheet-lyrics padding 同批调整
+    const target = Math.max(0, active.offsetTop - box.clientHeight * 0.42 + active.clientHeight / 2);
+    if (force) { cancelAnimationFrame(lyricScrollRaf); box.scrollTop = target; }
+    else animateLyricScroll(box, target);
   }
 }
 
@@ -150,6 +174,16 @@ function wordSweep() {
   const pos = extrapolatedPosition() + currentLyricOffsetMs() / 1000;
   syncLyric(extrapolatedPosition());
   const line = lyricLines[lyricActive];
+  if (line && !line.words?.length) {
+    // 0.47 行级填充：按本行起止连续推进 --p（QQ 行级不伪造逐字，只做行内填充）
+    const box = $('sheetLyrics');
+    const fill = box?.querySelector(`.lyric-line[data-i="${lyricActive}"] .lyric-fill`);
+    if (fill) {
+      const nextT = lyricLines[lyricActive + 1]?.time ?? (player.duration || line.time + 4);
+      const span = Math.max(0.1, nextT - line.time);
+      fill.style.setProperty('--p', String(Math.max(0, Math.min(1, (pos - line.time) / span))));
+    }
+  }
   if (line?.words?.length) {
     const box = $('sheetLyrics');
     const el = box?.querySelector(`.lyric-line[data-i="${lyricActive}"]`);
@@ -176,7 +210,7 @@ function wordSweep() {
   wordRaf = requestAnimationFrame(wordSweep);
 }
 function ensureWordSweep() {
-  if (!wordRaf && lyricLines.some((l) => l.words?.length)) {
+  if (!wordRaf && lyricLines.length) {
     wordRaf = requestAnimationFrame(wordSweep);
   }
 }
@@ -602,8 +636,29 @@ function bindSeek(el) {
   el.addEventListener('pointerup', () => { seeking = false; });
 }
 
+export function isLyricFull() {
+  return $('sheet')?.classList.contains('lyric-full') || false;
+}
+export function exitLyricFull() {
+  $('sheet')?.classList.remove('lyric-full');
+  const btn = $('lyricFullBtn');
+  if (btn) btn.textContent = '全屏歌词 ↑';
+  syncLyric(extrapolatedPosition(), true);
+}
+function toggleLyricFull() {
+  const sheet = $('sheet');
+  if (!sheet) return;
+  if (isLyricFull()) { exitLyricFull(); return; }
+  sheet.classList.add('lyric-full');
+  const btn = $('lyricFullBtn');
+  if (btn) btn.textContent = '返回分屏 ↓';
+  buzz(8);
+  syncLyric(extrapolatedPosition(), true);
+}
+
 export function openSheet() {
   if (window.matchMedia('(min-width: 900px)').matches) return;
+  exitLyricFull();
   $('sheet').hidden = false;
   requestAnimationFrame(() => document.body.classList.add('sheet-open'));
 }
@@ -613,6 +668,7 @@ export function isSheetOpen() {
 }
 
 export function closeSheet() {
+  $('sheet')?.classList.remove('lyric-full');
   document.body.classList.remove('sheet-open');
   setTimeout(() => { $('sheet').hidden = true; }, 220);
 }
@@ -642,6 +698,7 @@ export function initPlayerbar() {
     }
   });
   wire('lyricSettingsBtn', openLyricSettings);
+  wire('lyricFullBtn', toggleLyricFull);
   // 睡眠剩余时间每秒刷新（仅按钮文案，轻量）
   setInterval(refreshDailyButtons, 1000);
   wire('pbFav', () => {
@@ -659,8 +716,23 @@ export function initPlayerbar() {
     const line = e.target.closest('.lyric-line');
     if (!line || !player.duration) return;
     const t = lyricLines[Number(line.dataset.i)]?.time;
-    if (Number.isFinite(t)) seekRatio(Math.min(1, t / player.duration));
+    if (Number.isFinite(t)) {
+      lyricFollowPauseUntil = 0; // 点行 seek 立即恢复跟随
+      seekRatio(Math.min(1, t / player.duration));
+    }
   });
+
+  // 0.47 手动滚动暂停跟随 3 秒（滚轮/触摸拖动），不抢用户浏览
+  const lyricBox = $('sheetLyrics');
+  lyricBox?.addEventListener('wheel', () => { lyricFollowPauseUntil = Date.now() + 3000; }, { passive: true });
+  let lyricTouchY = null;
+  lyricBox?.addEventListener('pointerdown', (e) => { lyricTouchY = e.clientY; });
+  lyricBox?.addEventListener('pointermove', (e) => {
+    if (lyricTouchY !== null && Math.abs(e.clientY - lyricTouchY) > 8) {
+      lyricFollowPauseUntil = Date.now() + 3000;
+    }
+  });
+  lyricBox?.addEventListener('pointerup', () => { lyricTouchY = null; });
 
   $('expandBtn').addEventListener('click', openSheet);
   $('sheetClose').addEventListener('click', closeSheet);
@@ -702,8 +774,8 @@ function bindSheetGestures() {
 
   sheet.addEventListener('pointerdown', (e) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-    if (e.target.closest('button, input, .sheet-lyrics, .sheet-controls, .sheet-progress, .sheet-volume, .sheet-dots')) return;
-    if (!e.target.closest('.sheet-grab, .sheet-head, .page-cover')) return;
+    if (e.target.closest('button, input, .sheet-lyrics, .sheet-controls, .sheet-progress, .sheet-volume, .lyric-tools')) return;
+    if (!e.target.closest('.sheet-grab, .sheet-head, .sheet-cover-zone')) return;
     g = { x: e.clientX, y: e.clientY, dy: 0, axis: null, id: e.pointerId };
   });
 
@@ -731,6 +803,26 @@ function bindSheetGestures() {
   };
   sheet.addEventListener('pointerup', end);
   sheet.addEventListener('pointercancel', end);
+
+  // 0.47 全屏歌词下滑退出：歌词区顶部下拉优先退出全屏，不收起播放页
+  const lyricBox = $('sheetLyrics');
+  let fg = null;
+  lyricBox?.addEventListener('pointerdown', (e) => {
+    if (!isLyricFull() || lyricBox.scrollTop > 2) return;
+    fg = { y: e.clientY, dy: 0, id: e.pointerId };
+  });
+  lyricBox?.addEventListener('pointermove', (e) => {
+    if (!fg || e.pointerId !== fg.id) return;
+    fg.dy = Math.max(0, e.clientY - fg.y);
+  });
+  const fend = () => {
+    if (!fg) return;
+    const dy = fg.dy;
+    fg = null;
+    if (dy > 110 && isLyricFull()) { buzz(8); exitLyricFull(); }
+  };
+  lyricBox?.addEventListener('pointerup', fend);
+  lyricBox?.addEventListener('pointercancel', fend);
 }
 
 /* ---------------- 封面取色（0.8 Oto 骨架） ----------------

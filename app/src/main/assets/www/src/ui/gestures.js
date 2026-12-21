@@ -481,71 +481,6 @@ function bindMiniGestures() {
   }, true);
 }
 
-/* --------------------- 播放页封面 ↔ 歌词横滑 --------------------- */
-
-let sheetPage = 0;
-
-function setSheetPage(page, animate = true) {
-  sheetPage = Math.max(0, Math.min(1, page));
-  const pages = $('sheetPages');
-  if (!pages) return;
-  pages.style.transition = animate ? '' : 'none';
-  pages.style.transform = `translateX(${-sheetPage * 50}%)`;
-  document.querySelectorAll('#sheetDots .dot-page').forEach((d, i) => {
-    d.classList.toggle('on', i === sheetPage);
-  });
-}
-
-function bindSheetPager() {
-  const pager = $('sheetPager');
-  const pages = $('sheetPages');
-  if (!pager || !pages) return;
-  let g = null;
-
-  pager.addEventListener('pointerdown', (e) => {
-    if (e.target.closest('button, input')) return;
-    g = { x: e.clientX, y: e.clientY, axis: null, dx: 0 };
-  });
-  pager.addEventListener('pointermove', (e) => {
-    if (!g) return;
-    const dx = e.clientX - g.x;
-    const dy = e.clientY - g.y;
-    if (!g.axis && Math.hypot(dx, dy) > 14) {
-      // 歌词页纵向滚动优先：纵向占优就不抢
-      g.axis = Math.abs(dx) > Math.abs(dy) * 1.3 ? 'x' : 'y';
-      if (g.axis === 'x') pages.classList.add('paging');
-    }
-    if (g.axis !== 'x') return;
-    e.preventDefault();
-    g.dx = dx;
-    const w = pager.clientWidth || 1;
-    const base = -sheetPage * 50;
-    const pct = base + (dx / w) * 50;
-    pages.style.transition = 'none';
-    pages.style.transform = `translateX(${Math.max(-50, Math.min(0, pct))}%)`;
-  });
-  const end = () => {
-    if (!g) return;
-    const { axis, dx } = g;
-    g = null;
-    pages.classList.remove('paging');
-    if (axis !== 'x') return;
-    const w = pager.clientWidth || 1;
-    let target = sheetPage;
-    if (dx < -Math.min(72, w * 0.18)) target = sheetPage + 1;
-    else if (dx > Math.min(72, w * 0.18)) target = sheetPage - 1;
-    if (target !== sheetPage) buzz(8);
-    setSheetPage(target);
-  };
-  pager.addEventListener('pointerup', end);
-  pager.addEventListener('pointercancel', end);
-
-  $('sheetDots')?.addEventListener('click', (e) => {
-    const dot = e.target.closest('.dot-page');
-    if (dot) setSheetPage(Number(dot.dataset.page));
-  });
-}
-
 /* --------------------------- 双击封面收藏 --------------------------- */
 
 function bindDoubleTapCover() {
@@ -615,7 +550,6 @@ function bindLongPress(trackById) {
 
 export function initGestures({ trackById } = {}) {
   bindMiniGestures();
-  bindSheetPager();
   bindDoubleTapCover();
   if (trackById) bindLongPress(trackById);
 

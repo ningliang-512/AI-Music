@@ -683,7 +683,7 @@ body.sheet-open .sheet { transform: none; }
 .sheet-source:empty { display: none; }
 
 .sheet-lyrics {
-  flex: none; height: 116px; overflow-y: auto; text-align: left;
+  overflow-y: auto; text-align: left;
   margin: 6px 0 10px; padding: 40px 2px; box-sizing: border-box;
   scrollbar-width: none;
   mask-image: linear-gradient(transparent, black 20%, black 80%, transparent);
@@ -695,7 +695,6 @@ body.sheet-open .sheet { transform: none; }
   transition: color 0.18s, transform 0.18s; cursor: pointer;
   transform-origin: left center;
 }
-.page-lyrics .lyric-line { transform-origin: center; }
 .lyric-trans { display: block; font-size: 0.82em; line-height: 1.5; color: var(--mute); font-weight: 400; }
 .lyric-line.on .lyric-trans { color: var(--dim); }
 .lyric-plain { font-size: var(--lyric-px, 15px); line-height: 2; color: var(--dim); text-align: inherit; }
@@ -1092,9 +1091,7 @@ input[type="range"]::-webkit-slider-thumb { background: var(--art, var(--accent)
 .sheet-title { font-size: 22px; font-weight: 800; letter-spacing: -0.3px; }
 .sheet-artist { font-size: 14px; }
 .sheet-source .badge { font-size: 11.5px; padding: 3px 10px; }
-.sheet-lyrics { height: 124px; }
 .lyric-line { font-size: 14px; }
-.lyric-line.on { color: var(--text); transform: scale(1.14); }
 .sheet-controls .play-btn.lg { width: 66px; height: 66px; }
 .sheet-label { font-weight: 650; }
 
@@ -1132,38 +1129,6 @@ input[type="range"]::-webkit-slider-thumb { background: var(--art, var(--accent)
 .playerbar[data-swipe-hint="next"]::after { content: '下一首 ›'; right: 14px; }
 .playerbar[data-swipe-hint="prev"]::after { content: '‹ 上一首'; left: 14px; }
 .playerbar[data-swipe-hint=""]::after { content: none; }
-
-/* 播放页分页：封面 ↔ 歌词 */
-.sheet { overflow: hidden; }
-.sheet-head-actions { display: flex; align-items: center; gap: 2px; }
-.sheet-pager { flex: 1; min-height: 0; overflow: hidden; touch-action: pan-y; }
-.sheet-pages {
-  display: flex; width: 200%; height: 100%;
-  transition: transform 0.32s var(--ease); will-change: transform;
-}
-.sheet-pages.paging { transition: none; }
-.sheet-page {
-  width: 50%; flex: none; min-width: 0; height: 100%;
-  display: flex; flex-direction: column; overflow: hidden;
-}
-.page-cover { justify-content: flex-start; }
-.page-cover .sheet-art { margin-top: 6px; }
-.sheet-art { position: relative; }
-.sheet-art-inner { width: min(70vw, 300px, 36dvh); }
-.sheet-hint { text-align: center; font-size: 11px; color: var(--mute); margin-top: 14px; }
-.page-lyrics .sheet-lyrics {
-  flex: 1; height: auto; min-height: 0; margin: 4px 0;
-  padding: 46% 4px; text-align: center;
-}
-.page-lyrics .lyric-line { font-size: var(--lyric-px, 15px); line-height: 2.15; } /* 0.20 字号档位 CSS px */
-.page-lyrics .lyric-line.on { transform: scale(1.18); }
-.page-lyrics .lyric-empty { padding-top: 40%; }
-.sheet-dots { display: flex; justify-content: center; gap: 7px; padding: 8px 0 2px; flex: none; }
-.dot-page {
-  width: 7px; height: 7px; border-radius: 999px; padding: 0;
-  background: var(--line-2); transition: all 0.22s var(--ease);
-}
-.dot-page.on { width: 20px; background: var(--art, var(--accent)); }
 
 /* 封面呼吸微光（播放时，暂停停） */
 .sheet-art::before {
@@ -1588,3 +1553,74 @@ details.fold>*:last-child{margin-bottom:14px}
 .play-btn.lg.is-loading::after { width: 26px; height: 26px; }
 @keyframes aoi-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .play-btn.is-loading::after { animation-duration: 2s; } }
+
+/* ============================================================
+   0.47 播放页上下分屏：封面缩小置顶 + 进度/控制常驻 + 歌词下方滚动
+   ============================================================ */
+.sheet-cover-zone { flex: none; text-align: center; }
+.sheet-cover-zone .sheet-art { margin: 4px 0 10px; }
+.sheet-cover-zone .sheet-art-inner { width: min(38vw, 150px, 20dvh); border-radius: 16px; }
+.sheet-cover-zone .sheet-meta { text-align: center; margin-bottom: 2px; }
+.sheet-cover-zone .sheet-title { font-size: 20px; }
+.sheet-cover-zone .sheet-source { justify-content: center; }
+.sheet-cover-zone .sheet-tools { justify-content: center; }
+.sheet-cover-zone .sheet-hint { display: none; }
+.sheet-lyric-zone {
+  flex: 1; min-height: 0; display: flex; flex-direction: column;
+}
+.lyric-tools { display: flex; justify-content: flex-end; gap: 8px; flex: none; padding: 2px 0 4px; }
+.sheet-lyrics {
+  flex: 1; min-height: 0; margin: 0; padding: 16% 4px 42%;
+  text-align: left; scrollbar-width: none;
+  mask-image: linear-gradient(transparent, black 14%, black 86%, transparent);
+  -webkit-mask-image: linear-gradient(transparent, black 14%, black 86%, transparent);
+}
+.lyric-line {
+  padding: 8px 2px; line-height: 1.55;
+  transition: color 0.45s ease, opacity 0.45s ease, transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform, opacity;
+}
+.lyric-line.sung { color: color-mix(in srgb, var(--accent) 55%, var(--mute)); }
+.lyric-line.on { font-weight: 800; } /* scale 统一 1.12 一处（防 reflow），见上方基础规则 */
+.lyric-trans { font-size: 0.78em; margin-top: 2px; }
+.lyric-fill {
+  background-image: linear-gradient(90deg, var(--accent) calc(var(--p, 0) * 100%), var(--mute) calc(var(--p, 0) * 100%));
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.lyric-line.sung .lyric-fill {
+  background-image: linear-gradient(90deg, color-mix(in srgb, var(--accent) 55%, var(--mute)), color-mix(in srgb, var(--accent) 55%, var(--mute)));
+}
+.lyric-line:not(.on):not(.sung) .lyric-fill {
+  background-image: linear-gradient(90deg, var(--mute), var(--mute));
+}
+.lyric-line.word .lyric-w { color: var(--mute); }
+.lyric-line.word.sung .lyric-w { color: color-mix(in srgb, var(--accent) 55%, var(--mute)); }
+.lyric-line.word.on .lyric-w {
+  background-image: linear-gradient(90deg, var(--accent) calc(var(--p, 0) * 100%), var(--mute) calc(var(--p, 0) * 100%));
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.lyric-line.word.on .lyric-w.done { background-image: none; color: var(--accent); }
+.lyric-empty { padding-top: 18%; text-align: center; }
+/* 全屏歌词第二态：隐封面/进度/音量，歌词占满，控制条移到底部常驻 */
+.sheet.lyric-full .sheet-cover-zone,
+.sheet.lyric-full .sheet-progress,
+.sheet.lyric-full .sheet-volume { display: none; }
+.sheet.lyric-full .sheet-lyric-zone { order: 5; }
+.sheet.lyric-full .sheet-controls { order: 6; }
+.sheet.lyric-full .sheet-lyrics { padding-top: 30%; }
+.sheet.lyric-full .lyric-line { font-size: calc(var(--lyric-px, 15px) * 1.25); }
+/* 横屏/矮屏只保证不重叠：封面再缩、隐音量行 */
+@media (max-height: 520px) {
+  .sheet-cover-zone .sheet-art-inner { width: min(28vw, 110px, 22dvh); }
+  .sheet-cover-zone .sheet-hint, .sheet-volume { display: none; }
+  .sheet-cover-zone .sheet-title { font-size: 17px; }
+}
+
+/* 0.47 真机压缩：给歌词区留高，音量行不压字 */
+.sheet-cover-zone .sheet-art { margin: 2px 0 6px; }
+.sheet-cover-zone .sheet-tools { margin-top: 6px; }
+.sheet-cover-zone .sheet-tools .sheet-eq, .lyric-tools .sheet-eq { min-height: 34px; padding: 5px 12px; }
+.sheet .wave { height: 24px; }
+.sheet .sheet-controls { margin: 2px 0 4px; }
+.sheet .sheet-controls .play-btn.lg { width: 58px; height: 58px; }
+.sheet .sheet-volume { margin-top: 2px; }

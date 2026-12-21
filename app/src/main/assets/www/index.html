@@ -173,35 +173,21 @@
         <button class="icon-btn" id="sheetMore" aria-label="更多">⋯</button>
       </span>
     </div>
-    <div class="sheet-pager" id="sheetPager">
-      <div class="sheet-pages" id="sheetPages">
-        <section class="sheet-page page-cover" aria-label="封面">
-          <div class="sheet-art" id="sheetArt"></div>
-          <div class="sheet-meta">
-            <div class="sheet-title" id="sheetTitle">未在播放</div>
-            <div class="sheet-artist" id="sheetArtist">—</div>
-            <div class="sheet-source" id="sheetSource"></div>
-            <div class="sheet-phase" id="sheetPhase" hidden></div>
-            <div class="sheet-fail" id="sheetFail" hidden></div>
-            <div class="sheet-tools">
-              <button type="button" class="sheet-eq" id="sheetEq" data-act="open-eq" aria-label="均衡器设置">音效 · 读取中</button>
-              <button type="button" class="sheet-eq" id="sheetSpeed" aria-label="播放倍速">倍速 1x</button>
-            </div>
-          </div>
-          <div class="sheet-hint">左滑看歌词 · 双击封面收藏</div>
-        </section>
-        <section class="sheet-page page-lyrics" aria-label="歌词页">
-          <div class="lyric-tools">
-            <button type="button" class="sheet-eq" id="lyricSettingsBtn" aria-label="歌词显示设置">歌词设置</button>
-          </div>
-          <div class="sheet-lyrics" id="sheetLyrics" aria-label="歌词"><div class="lyric-empty">暂无歌词</div></div>
-        </section>
+    <section class="sheet-cover-zone" aria-label="封面">
+      <div class="sheet-art" id="sheetArt"></div>
+      <div class="sheet-meta">
+        <div class="sheet-title" id="sheetTitle">未在播放</div>
+        <div class="sheet-artist" id="sheetArtist">—</div>
+        <div class="sheet-source" id="sheetSource"></div>
+        <div class="sheet-phase" id="sheetPhase" hidden></div>
+        <div class="sheet-fail" id="sheetFail" hidden></div>
+        <div class="sheet-tools">
+          <button type="button" class="sheet-eq" id="sheetEq" data-act="open-eq" aria-label="均衡器设置">音效 · 读取中</button>
+          <button type="button" class="sheet-eq" id="sheetSpeed" aria-label="播放倍速">倍速 1x</button>
+        </div>
       </div>
-    </div>
-    <div class="sheet-dots" id="sheetDots" role="tablist" aria-label="封面与歌词切换">
-      <button class="dot-page on" data-page="0" aria-label="封面页"></button>
-      <button class="dot-page" data-page="1" aria-label="歌词页"></button>
-    </div>
+      <div class="sheet-hint">双击封面收藏 · 点歌词行跳转</div>
+    </section>
     <div class="sheet-progress">
       <div class="wave" id="sheetWave" aria-hidden="true"><div class="wave-bars"></div><div class="wave-fill"><div class="wave-bars"></div></div></div>
       <input type="range" id="sheetSeek" min="0" max="1000" value="0" step="1" aria-label="播放进度">
@@ -225,6 +211,13 @@
         <svg viewBox="0 0 24 24" class="ico"><path d="M17 3l3 3-3 3"/><path d="M20 6H8a5 5 0 0 0-5 5"/><path d="M7 21l-3-3 3-3"/><path d="M4 18h12a5 5 0 0 0 5-5"/></svg>
       </button>
     </div>
+    <section class="sheet-lyric-zone" aria-label="歌词">
+      <div class="lyric-tools">
+        <button type="button" class="sheet-eq" id="lyricSettingsBtn" aria-label="歌词显示设置">歌词设置</button>
+        <button type="button" class="sheet-eq" id="lyricFullBtn" aria-label="全屏歌词">全屏歌词 ↑</button>
+      </div>
+      <div class="sheet-lyrics" id="sheetLyrics" aria-label="歌词"><div class="lyric-empty">暂无歌词</div></div>
+    </section>
     <div class="sheet-volume">
       <span>音量</span>
       <input type="range" id="sheetVolume" min="0" max="100" value="80" aria-label="音量">

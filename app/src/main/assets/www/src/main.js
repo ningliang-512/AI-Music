@@ -27,7 +27,7 @@ import {
   libraryView, playlistView, settingsView, playlistNavHtml,
 } from './ui/views.js';
 import { icon } from './ui/icons.js';
-import { initPlayerbar, isSheetOpen, closeSheet, openSleepModal } from './ui/playerbar.js';
+import { initPlayerbar, isSheetOpen, closeSheet, openSleepModal, isLyricFull, exitLyricFull } from './ui/playerbar.js';
 import { initGestures, bindHistorySwipe, isTrackMenuOpen, closeTrackMenu, isQueueOpen, closeQueue } from './ui/gestures.js';
 import { buzz } from './core/haptics.js';
 import { initTheme, applyTheme } from './ui/theme.js';
@@ -113,6 +113,7 @@ function handleBack() {
   if (isModalOpen()) { closeModal(); return true; }
   if (isTrackMenuOpen()) { closeTrackMenu(); return true; }
   if (isQueueOpen()) { closeQueue(); return true; }
+  if (isLyricFull()) { exitLyricFull(); return true; } // 0.47 全屏歌词先退一层，不收起播放页/不跳主页
   if (isSheetOpen()) { closeSheet(); return true; }
   if (routeStack.length > 1) {
     routeStack.pop();
