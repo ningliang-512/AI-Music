@@ -9,6 +9,8 @@
  * 显示仅 App 内可用，历史单删本身仍可用（无事件可联动）。
  */
 
+import { normalizeTrackAccess } from './backup.js';
+
 export const EFFECTIVE_MS = 30_000;
 
 const nativeBridge =
@@ -33,6 +35,9 @@ export function statsPayload(track) {
     artwork: track?.artwork && /^https?:/.test(track.artwork)
       ? track.artwork.replace(/^http:/, 'https:') : '',
     duration: Math.round(Number(track?.duration) || 0),
+    // 0.48 DNA 第 1 步：队列条目身份 + 权益标注（枚举归一）
+    entryId: track?.queueEntryId || '',
+    access: normalizeTrackAccess(track?.access),
   };
 }
 

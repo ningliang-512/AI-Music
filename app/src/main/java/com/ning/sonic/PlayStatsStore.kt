@@ -18,6 +18,10 @@ import org.json.JSONObject
  * 倍速不放大、改系统时间不受影响（P1-4）。有效播放 = 累计收听 ≥30s。
  * 旧历史（localStorage 同曲一条）不补算，统计只从本版上线后累计（P0-3）。
  * 删除为软删除（deleted=1 持久化），统计查询一律排除，可撤销恢复（T7）。
+ *
+ * 0.48 DNA 第 1 步（DB v2）：events 加 end_reason/entry_id/access/
+ * end_position_ms 四列，只记录终止原因（判定在 StatsEndReason），
+ * 不算亲和度、不改统计口径。end_reason NULL=未结束/旧数据，旧行保持 NULL。
  */
 class PlayStatsStore(context: Context) :
     SQLiteOpenHelper(context.applicationContext, DB_NAME, null, DB_VERSION) {
@@ -38,7 +42,11 @@ class PlayStatsStore(context: Context) :
               started_at_ms INTEGER NOT NULL DEFAULT 0,
               listened_ms INTEGER NOT NULL DEFAULT 0,
               counted INTEGER NOT NULL DEFAULT 0,
-              deleted INTEGER NOT NULL DEFAULT 0
+              deleted INTEGER NOT NULL DEFAULT 0,
+              end_reason TEXT,
+              entry_id TEXT NOT NULL DEFAULT '',
+              access TEXT,
+              end_position_ms INTEGER NOT NULL DEFAULT 0
             )
             """.trimIndent()
         )
@@ -47,7 +55,23 @@ class PlayStatsStore(context: Context) :
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // v1 首版，无迁移；后续版本在此逐级迁移，不删表
+        // 逐级迁移、不删表不动旧数据。v1->v2（0.48）：单步 ALTER 加四列，
+        // 旧行 end_reason/access 保持 NULL、entry_id=''、end_position_ms=0。
+        // 先查现有列再加，迁移中途被杀重跑不因重复列失败。
+        if (oldVersion < 2) {
+            val cols = HashSet<String>()
+            db.rawQuery("PRAGMA table_info(events)", null).use { c ->
+                while (c.moveToNext()) cols.add(c.getString(1))
+            }
+            if ("end_reason" !in cols)
+                db.execSQL("ALTER TABLE events ADD COLUMN end_reason TEXT")
+            if ("entry_id" !in cols)
+                db.execSQL("ALTER TABLE events ADD COLUMN entry_id TEXT NOT NULL DEFAULT ''")
+            if ("access" !in cols)
+                db.execSQL("ALTER TABLE events ADD COLUMN access TEXT")
+            if ("end_position_ms" !in cols)
+                db.execSQL("ALTER TABLE events ADD COLUMN end_position_ms INTEGER NOT NULL DEFAULT 0")
+        }
     }
 
     private fun valuesFrom(obj: JSONObject): ContentValues {
@@ -62,6 +86,10 @@ class PlayStatsStore(context: Context) :
             put("album", obj.optString("album").take(300))
             put("artwork", obj.optString("artwork").take(1000))
             put("duration_sec", obj.optInt("duration", 0).coerceIn(0, 86400))
+            // 0.48：队列条目身份 + 权益标注（枚举归一，非枚举一律 null）
+            put("entry_id", obj.optString("entryId").take(128))
+            val access = StatsEndReason.normalizeAccess(obj.optString("access"))
+            if (access == null) putNull("access") else put("access", access)
         }
     }
 
@@ -78,11 +106,17 @@ class PlayStatsStore(context: Context) :
         return id
     }
 
-    /** 换源沿用同一事件：只更新来源/元数据字段，listened/counted/deleted 不动。 */
+    /**
+     * 换源沿用同一事件：只更新来源/元数据字段（含 access/entry_id 同步），
+     * listened/counted/deleted/end_reason 不动。已 finalize 的事件不许再改写
+     * （切歌后换源成功的是新曲，桥层改走 begin 新事件），返回 false。
+     */
     @Synchronized
     fun updateTrack(id: Long, obj: JSONObject): Boolean {
         if (id <= 0) return false
-        val n = writableDatabase.update("events", valuesFrom(obj), "id=?", arrayOf(id.toString()))
+        val n = writableDatabase.update(
+            "events", valuesFrom(obj), "id=? AND end_reason IS NULL", arrayOf(id.toString())
+        )
         Log.i(TAG, "stats updateTrack id=$id rows=$n")
         return n > 0
     }
@@ -100,6 +134,67 @@ class PlayStatsStore(context: Context) :
         db.rawQuery("SELECT listened_ms FROM events WHERE id=?", arrayOf(id.toString())).use {
             return if (it.moveToFirst()) it.getLong(0) else -1
         }
+    }
+
+    data class EventInfo(
+        val entryId: String, val trackKey: String,
+        val endReason: String?, val access: String?,
+    )
+
+    @Synchronized
+    fun eventInfo(id: Long): EventInfo? {
+        if (id <= 0) return null
+        readableDatabase.rawQuery(
+            "SELECT entry_id, track_key, end_reason, access FROM events WHERE id=?",
+            arrayOf(id.toString())
+        ).use { c ->
+            if (!c.moveToFirst()) return null
+            return EventInfo(
+                c.getString(0) ?: "", c.getString(1) ?: "",
+                if (c.isNull(2)) null else c.getString(2),
+                if (c.isNull(3)) null else c.getString(3),
+            )
+        }
+    }
+
+    data class FinalizeResult(val listenedMs: Long, val access: String?)
+
+    /**
+     * 终止事件（0.48）：幂等——UPDATE ... WHERE end_reason IS NULL，
+     * 已终止/不存在返回 null 不覆盖先行原因。调用方先 flush 收听段。
+     */
+    @Synchronized
+    fun finalize(id: Long, reason: String, endPositionMs: Long): FinalizeResult? {
+        if (id <= 0 || reason !in StatsEndReason.ALL) return null
+        val db = writableDatabase
+        val v = ContentValues().apply {
+            put("end_reason", reason)
+            put("end_position_ms", endPositionMs.coerceAtLeast(0L))
+        }
+        val n = db.update("events", v, "id=? AND end_reason IS NULL", arrayOf(id.toString()))
+        if (n == 0) return null
+        db.rawQuery(
+            "SELECT listened_ms, access FROM events WHERE id=?", arrayOf(id.toString())
+        ).use { c ->
+            return if (c.moveToFirst()) FinalizeResult(
+                c.getLong(0), if (c.isNull(1)) null else c.getString(1)
+            ) else FinalizeResult(0L, null)
+        }
+    }
+
+    /**
+     * 孤儿事件回填 unknown（0.48）：进程被杀/服务销毁未 finalize 的
+     * 非当前事件。当前事件除外（可能仍在播）；它被新事件取代后，
+     * 下次启动或 begin 时再回填。返回回填条数。
+     */
+    @Synchronized
+    fun backfillUnknown(exceptId: Long): Int {
+        val v = ContentValues().apply { put("end_reason", StatsEndReason.UNKNOWN) }
+        val n = writableDatabase.update(
+            "events", v, "end_reason IS NULL AND id<>?", arrayOf(exceptId.toString())
+        )
+        if (n > 0) Log.i(TAG, "stats backfill unknown n=$n exceptId=$exceptId")
+        return n
     }
 
     /** 按曲目键软删除全部事件（历史单删联动），返回被删事件 id 列表供撤销。 */
@@ -281,7 +376,7 @@ class PlayStatsStore(context: Context) :
     companion object {
         private const val TAG = "Sonic"
         private const val DB_NAME = "sonic_stats.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
         const val EFFECTIVE_MS = 30_000L
 
         /** 当前事件 id 跨 Activity/Service 共享（SharedPreferences）。 */

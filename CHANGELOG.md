@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.48.0 - 2026-12-21
+
+- [新增] Aoi DNA 第 1 步（只记录、不算亲和度、不改播放行为/UI）：播放事件库 DB v1→v2 单步 ALTER 加 end_reason/entry_id/access/end_position_ms 四列（旧行 end_reason/access 保持 NULL、统计口径不变）；每次逻辑播放结束记录终止原因九种——completed（自然播完含单曲循环重播/列表循环绕回）、manual_next/manual_prev（通知栏/锁屏/耳机键/UI 主动切歌，上一首重启当前曲不结束事件）、manual_select（主动点播新曲）、interrupted（暂停超过 10 秒后切歌/选歌）、error_skip（试听截断/取链或播放失败跳过，委托换源成功沿用同事件不算）、sleep_stop（睡眠定时全部入口）、queue_end（播到队列末尾停止）、unknown（进程被杀/服务销毁未收尾，下次启动回填非当前孤儿事件）；finalize 幂等不覆盖先行原因，写结束位置（播完为时长）并打一行日志
+- [说明] 前向 seek 累计超过时长 10% 只打日志标注、不加列：end_position_ms 与 listened_ms 已能区分「跳着听完」与完整收听，DNA 后续步如需细粒度再评估加列，避免现在为未定口径固化 schema
+
 ## 0.47.0 - 2026-12-21
 
 - [优化] 播放页上下分屏：封面缩小置顶、进度+五主按钮常驻、歌词在按钮下方滚动点行 seek、翻译小字、全屏歌词第二态（返回键/下滑先退全屏，优先级高于收起播放页）；下拉收起选择器随 DOM 同批迁移，EQ/倍速入口保留在封面信息区

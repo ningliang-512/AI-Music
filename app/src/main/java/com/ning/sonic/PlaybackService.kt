@@ -80,6 +80,12 @@ class PlaybackService : MediaSessionService() {
     private var statsSegmentStartMs = 0L // elapsedRealtime，0=不在播放段内
     @Volatile private var statsPlaying = false // 桥线程读此标志，不直访 player（线程检查）
     private val statsLock = Any()
+    /* ---- 0.48 DNA 第 1 步：终止原因判定状态（StatsEndReason 纯逻辑）---- */
+    @Volatile private var pauseStartedMonoMs = 0L // onIsPlayingChanged(false) 打点，恢复清零
+    @Volatile private var pendingEndReason: String? = null // 先行原因（如委托换源中的 error_skip）
+    @Volatile private var endedPositionMs = 0L // STATE_ENDED 时的 duration，finalize 位置用
+    private var forwardSeekMs = 0L // 本事件前向 seek 累计（只日志标注，不加列）
+    private var forwardSeekLogged = false
 
     /* ---- 0.46 命令式队列 + Service 自动切歌 ---- */
     private val nativeQueue = NativeQueue()
@@ -248,12 +254,19 @@ class PlaybackService : MediaSessionService() {
 
         playerRef = player
         statsStore = PlayStatsStore(this)
+        // 0.48：孤儿事件回填 unknown（进程被杀未 finalize 的非当前事件）
+        try {
+            statsStore?.backfillUnknown(PlayStatsStore.currentEventId(this))
+        } catch (e: Exception) {
+            Log.w(TAG, "stats backfill onCreate failed: ${e.message}")
+        }
         restoreNativeQueue()
         restoreDailyState(player)
         player.addListener(object : androidx.media3.common.Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_ENDED) {
                     cachedPlaying = false
+                    endedPositionMs = playerRef?.duration?.takeIf { it > 0 } ?: cachedDurationMs
                     // 睡眠优先于单曲循环与完整性换源（Service 状态机权威）
                     if (stopsAtTrackEnd() || (sleepMode == "timer" &&
                             sleepDeadlineMs in 1..System.currentTimeMillis())
@@ -272,8 +285,31 @@ class PlaybackService : MediaSessionService() {
             override fun onPlayerError(error: PlaybackException) {
                 handleNativePlayerError(error)
             }
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int,
+            ) {
+                // 0.48：前向 seek 累计超 10% 只日志标注，不加列（结论见 CHANGELOG）
+                if (reason != Player.DISCONTINUITY_REASON_SEEK) return
+                val delta = newPosition.positionMs - oldPosition.positionMs
+                if (delta <= 0) return
+                forwardSeekMs += delta
+                val durationMs = cachedDurationMs.takeIf { it > 0 }
+                    ?: playerRef?.duration?.takeIf { it > 0 } ?: 0L
+                if (!forwardSeekLogged &&
+                    StatsEndReason.forwardSeekExceeds(forwardSeekMs, durationMs)
+                ) {
+                    forwardSeekLogged = true
+                    Log.i(TAG, "stats seek-forward id=${PlayStatsStore.currentEventId(this@PlaybackService)} " +
+                        "seekMs=$forwardSeekMs durationMs=$durationMs")
+                }
+            }
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 cachedPlaying = isPlaying
+                // 0.48 interrupted 判定：暂停打点（单调时钟），恢复清零
+                if (isPlaying) pauseStartedMonoMs = 0L
+                else if (pauseStartedMonoMs == 0L) pauseStartedMonoMs = PlayStatsStore.monoNow()
                 if (isPlaying) {
                     consecutiveNativeFailures = 0
                     pendingStatsEntry?.let { entry ->
@@ -290,7 +326,10 @@ class PlaybackService : MediaSessionService() {
                 }
                 // 0.23 统计：播放段开始/结束（单调时钟，倍速不放大时长）
                 statsPlaying = isPlaying
-                if (isPlaying) startStatsSegment() else flushStatsSegment("pause")
+                if (isPlaying) {
+                    startStatsSegment()
+                    scheduleResumeStatsBegin()
+                } else flushStatsSegment("pause")
                 // 通知栏/耳机手动恢复播放：清锁存并恢复音量（JS 自动路径不走这里清锁存，
                 // 自动 load 被 consumeAutoplay 拦、repeat-one 由 JS 查状态拦）
                 if (isPlaying && stopLatch && sleepMode == "off") {
@@ -353,7 +392,8 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         eqRouteCallback?.let { (getSystemService(AUDIO_SERVICE) as? AudioManager)?.unregisterAudioDeviceCallback(it) }
         handler.removeCallbacks(eqRouteCheck)
-        flushStatsSegment("destroy")
+        // 0.48：服务销毁未 finalize 的当前事件写 unknown（能写则写）
+        finalizeCurrentEvent(StatsEndReason.UNKNOWN)
         handler.removeCallbacks(sleepTick)
         advanceToken++
         activeChain = null
@@ -562,6 +602,8 @@ class PlaybackService : MediaSessionService() {
     private fun triggerSleepStop(reason: String) {
         if (stopLatch && sleepMode == "off") return
         Log.i(TAG, "sleep stop trigger reason=$reason mode=$sleepMode")
+        // 0.48：睡眠停播全部入口（timer/ended/requestAdvance）统一在此 finalize
+        finalizeCurrentEvent(StatsEndReason.SLEEP_STOP)
         stopLatch = true
         sleepMode = "off"
         sleepDeadlineMs = 0L
@@ -758,6 +800,101 @@ class PlaybackService : MediaSessionService() {
     fun onStatsEventBegan() {
         synchronized(statsLock) { statsSegmentStartMs = 0L }
         if (statsPlaying) startStatsSegment()
+    }
+
+    /* ---------------- 0.48 DNA 第 1 步：终止原因落盘 ---------------- */
+
+    /**
+     * finalize 当前事件：先 flush 收听段，再幂等写 end_reason/end_position_ms
+     * （ENDED 用 duration，否则 cachedPositionMs）。已终止则不覆盖先行原因。
+     */
+    fun finalizeCurrentEvent(reason: String): Boolean {
+        flushStatsSegment("finalize-$reason")
+        val id = PlayStatsStore.currentEventId(this)
+        val posMs = if (endedPositionMs > 0) endedPositionMs else cachedPositionMs
+        endedPositionMs = 0L
+        pendingEndReason = null
+        if (id <= 0) return false
+        return try {
+            val store = statsStore ?: PlayStatsStore(this).also { statsStore = it }
+            val r = store.finalize(id, reason, posMs) ?: return false
+            Log.i(TAG, "stats finalize id=$id reason=$reason listenedMs=${r.listenedMs} " +
+                "posMs=$posMs access=${r.access}")
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "stats finalize failed: ${e.message}")
+            false
+        }
+    }
+
+    /**
+     * 0.48：已终止事件同条目恢复出声补开新事件（见 StatsEndReason.
+     * shouldResumeBegin）。延迟 800ms 给 JS statsBegin 先行（会话重置/
+     * Activity 重建时 JS 会 begin），届时当前事件已是未终止新事件则跳过。
+     */
+    private fun scheduleResumeStatsBegin() {
+        handler.postDelayed({
+            if (!statsPlaying) return@postDelayed
+            val info = currentEventInfo() ?: return@postDelayed
+            if (!StatsEndReason.shouldResumeBegin(
+                    info.endReason, info.entryId, cachedMediaId, pendingStatsEntry != null,
+                )
+            ) return@postDelayed
+            val entry = synchronized(queueLock) { nativeQueue.current() }
+                ?.takeIf { it.entryId == cachedMediaId } ?: return@postDelayed
+            Log.i(TAG, "stats resume-begin after ${info.endReason} entry=${entry.entryId}")
+            beginNativeStats(entry)
+        }, 800L)
+    }
+
+    /** 先行原因登记（先到先得）：委托 JS 换源中的 error_skip，换源成功清除。 */
+    fun notePendingEndReason(reason: String) {
+        if (pendingEndReason == null) {
+            pendingEndReason = reason
+            Log.i(TAG, "stats pending endReason=$reason id=${PlayStatsStore.currentEventId(this)}")
+        }
+    }
+
+    fun clearPendingEndReason() { pendingEndReason = null }
+
+    private fun currentEventInfo(): PlayStatsStore.EventInfo? = try {
+        (statsStore ?: PlayStatsStore(this).also { statsStore = it })
+            .eventInfo(PlayStatsStore.currentEventId(this))
+    } catch (e: Exception) { null }
+
+    /**
+     * JS statsBegin 前：旧事件与新曲不同身份且未终止 -> 按 manual_select/
+     * interrupted（或先行 pending）finalize；同身份（Activity 重建对齐等）
+     * 不 finalize，旧事件成孤儿由 afterStatsBegin 回填 unknown。
+     */
+    fun beforeStatsBegin(newEntryId: String, newTrackKey: String) {
+        val info = currentEventInfo()
+        if (info == null || info.endReason != null) {
+            flushStatsSegment("begin"); pendingEndReason = null; return
+        }
+        if (StatsEndReason.sameIdentity(info.entryId, info.trackKey, newEntryId, newTrackKey)) {
+            flushStatsSegment("begin"); pendingEndReason = null; return
+        }
+        finalizeCurrentEvent(
+            StatsEndReason.forSelect(
+                auto = false, isPlaying = statsPlaying,
+                pauseStartedMonoMs = pauseStartedMonoMs,
+                nowMonoMs = PlayStatsStore.monoNow(), pending = pendingEndReason,
+            )
+        )
+    }
+
+    /** 新事件 begin 后：孤儿回填 unknown + seek 累计清零 + 开新收听段。 */
+    fun afterStatsBegin(newId: Long) {
+        try {
+            (statsStore ?: PlayStatsStore(this).also { statsStore = it })
+                .backfillUnknown(newId)
+        } catch (e: Exception) {
+            Log.w(TAG, "stats backfill after begin failed: ${e.message}")
+        }
+        forwardSeekMs = 0L
+        forwardSeekLogged = false
+        onStatsEventBegan()
     }
 
     /* ---------------- 0.46 命令式队列协议 ---------------- */
@@ -1018,11 +1155,30 @@ class PlaybackService : MediaSessionService() {
      * 内容（换源成功），fallback 试载不提交、失败不污染队列条目。
      */
     fun noteExternalLoad(obj: JSONObject) {
-        advanceToken++
-        activeChain = null
         val entryId = obj.optString("id")
         val source = obj.optString("source")
         val sourceId = obj.optString("sourceId")
+        // 0.48：JS 载入不同条目 = 旧事件在此结束（位置还是旧曲的 cachedPositionMs）。
+        // 主动点播 manual_select、暂停>10s interrupted、auto 载入 completed；
+        // 原生切歌/委托路径已先 finalize 的幂等不覆盖。同条目载入（alt/降档/
+        // 换源试载/重试）沿用同事件，清先行 pending（如委托换源中的 error_skip）。
+        val info = currentEventInfo()
+        if (info != null && info.endReason == null) {
+            if (StatsEndReason.sameIdentity(info.entryId, info.trackKey, entryId, "$source:$sourceId")) {
+                pendingEndReason = null
+            } else {
+                finalizeCurrentEvent(
+                    StatsEndReason.forSelect(
+                        auto = obj.optBoolean("auto", false), isPlaying = statsPlaying,
+                        pauseStartedMonoMs = pauseStartedMonoMs,
+                        nowMonoMs = PlayStatsStore.monoNow(), pending = pendingEndReason,
+                    )
+                )
+                forwardSeekMs = 0L; forwardSeekLogged = false
+            }
+        }
+        advanceToken++
+        activeChain = null
         synchronized(queueLock) {
             if (nativeQueue.indexOf(entryId) >= 0) {
                 nativeQueue.setCurrent(entryId)
@@ -1064,6 +1220,7 @@ class PlaybackService : MediaSessionService() {
             loadId = ++loadCounter,
         )
         pendingStatsEntry = null // JS 载入由 JS 记历史/统计
+        endedPositionMs = 0L
         cachedHasItem = true
         cachedMediaId = entryId
         cachedPositionMs = obj.optLong("startPositionMs", 0L)
@@ -1098,8 +1255,19 @@ class PlaybackService : MediaSessionService() {
             }
         }
         if (!auto) clearStopLatch()
+        // 0.48：切歌判定挂此处——completed/manual_next/manual_prev/interrupted/
+        // error_skip/queue_end；RESTART 不结束事件只重置位置跟踪（见分支）。
+        val endReason = StatsEndReason.forAdvance(
+            direction, auto, forError, plan.kind, statsPlaying,
+            pauseStartedMonoMs, PlayStatsStore.monoNow(), pendingEndReason,
+        )
         Log.i(TAG, "advance dir=$direction auto=$auto forError=$forError kind=${plan.kind} " +
-            "candidates=${plan.candidateIndices} skipped=${plan.skippedUnsupported.size} delegate=$delegate")
+            "candidates=${plan.candidateIndices} skipped=${plan.skippedUnsupported.size} " +
+            "delegate=$delegate endReason=$endReason")
+        if (endReason != null) finalizeCurrentEvent(endReason)
+        else if (plan.kind == AdvanceKind.RESTART) {
+            endedPositionMs = 0L; pendingEndReason = null
+        }
         when (plan.kind) {
             AdvanceKind.EMPTY -> if (delegate) commandListener?.invoke(direction)
             AdvanceKind.REPLAY -> {
@@ -1375,6 +1543,9 @@ class PlaybackService : MediaSessionService() {
         lastQueueError = "$code $message"
         val entry = synchronized(queueLock) { nativeQueue.current() }
         if (delegateAvailable()) {
+            // 0.48：委托 JS 跨源 fallback，换源成功沿用同事件不算 error_skip；
+            // 先登记 pending，失败后切走/选歌时以 error_skip finalize。
+            notePendingEndReason(StatsEndReason.ERROR_SKIP)
             notifyJs(JSONObject()
                 .put("type", "delegateFailure")
                 .put("entryId", entry?.entryId ?: cachedMediaId)
@@ -1388,6 +1559,7 @@ class PlaybackService : MediaSessionService() {
         val queueSize = synchronized(queueLock) { nativeQueue.entries.size }
         if (consecutiveNativeFailures > maxOf(1, queueSize)) {
             lastDegradation = "连续 $consecutiveNativeFailures 首不可播（$code），已达上限停止"
+            finalizeCurrentEvent(StatsEndReason.ERROR_SKIP)
             playerRef?.pause()
             notifyJs(JSONObject()
                 .put("type", "nativeStopped").put("reason", "resolve-failed")
@@ -1487,16 +1659,35 @@ class PlaybackService : MediaSessionService() {
 
     private fun beginNativeStats(entry: QueueEntry) {
         try {
-            flushStatsSegment("native-begin")
+            // 0.48：旧事件正常已在 requestAdvance finalize；漏网的不同条目
+            // 按先行 pending/completed 收尾，同条目（REPLAY）旧事件已 completed。
+            val info = currentEventInfo()
+            if (info != null && info.endReason == null &&
+                !StatsEndReason.sameIdentity(
+                    info.entryId, info.trackKey, entry.entryId, "${entry.source}:${entry.sourceId}"
+                )
+            ) {
+                finalizeCurrentEvent(
+                    StatsEndReason.forSelect(
+                        auto = true, isPlaying = statsPlaying,
+                        pauseStartedMonoMs = pauseStartedMonoMs,
+                        nowMonoMs = PlayStatsStore.monoNow(), pending = pendingEndReason,
+                    )
+                )
+            } else {
+                flushStatsSegment("native-begin")
+            }
             val store = statsStore ?: PlayStatsStore(this).also { statsStore = it }
             val id = store.begin(JSONObject()
                 .put("trackKey", "${entry.source}:${entry.sourceId}")
                 .put("source", entry.source).put("sourceId", entry.sourceId)
                 .put("title", entry.title).put("artist", entry.artist)
                 .put("album", entry.album).put("artwork", entry.artwork)
-                .put("duration", entry.durationSec.toInt()))
+                .put("duration", entry.durationSec.toInt())
+                .put("entryId", entry.entryId)
+                .put("access", entry.access ?: JSONObject.NULL))
             PlayStatsStore.setCurrentEventId(this, id)
-            onStatsEventBegan()
+            afterStatsBegin(id)
         } catch (e: Exception) {
             Log.w(TAG, "beginNativeStats failed: ${e.message}")
         }
